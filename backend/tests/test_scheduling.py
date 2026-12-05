@@ -181,10 +181,12 @@ def test_a_meeting_decision_emails_the_team_and_opens_a_grid(sessions, mailer, c
     assert booking.window_end - booking.window_start == timedelta(days=7) and booking.window_start > THURSDAY
 
     jae = mailer.to("jae@gmail.com")[0]
-    assert jae.subject == "Maya Lin: 30-minute meeting: mark when you're free"
+    assert jae.subject == "Summary of Maya Lin: 30-minute meeting, mark your times"
+    assert jae.text.startswith("Summary of Maya Lin")
+    assert ">Summary of Maya Lin</h1>" in jae.html and "<li" in jae.html  # serif heading, agenda as bullets
     for line in ("Finished: Finished my essay draft.", "Missed: Physics IA draft",
-                 "Confidence went from 4/5 to 2/5.", "Blockers: Essay over the word limit",
-                 "Next deadline: Common App essay on 20 Oct", "Meeting: 30 minutes",
+                 "Confidence went from 4/5 to 2/5.", "Blocking them or help wanted: Essay over the word limit",
+                 "Next deadline: Common App essay on 20 Oct", "30-minute meeting suggested",
                  "Why: Essay due soon and confidence is low.", "Agenda: Cut the introduction",
                  "Mark your times", f"/app/meetings/{booking.id}"):
         assert line in jae.text, line
@@ -202,7 +204,7 @@ def test_a_meeting_decision_emails_the_team_and_opens_a_grid(sessions, mailer, c
 def test_summary_only_decisions(sessions, mailer, calendar, decision, status, expected, headline):
     booking = scheduling.after_triage(sessions, decided(sessions, decision, status), calendar, mailer, THURSDAY)
     assert booking.status == expected and booking.window_start is None
-    assert mailer.to("jae@gmail.com")[0].subject == f"Maya Lin: {headline}"
+    assert mailer.to("jae@gmail.com")[0].subject == f"Summary of Maya Lin: {headline}"
     assert mailer.to("user_maya@example.com") == []
 
 
@@ -344,3 +346,21 @@ def test_an_existing_dapup_meeting_is_never_green_again(client, bearer, sessions
     clash = client.post(f"/meetings/{second['id']}/book", json={"startsAt": cell.isoformat()},
                         headers=headers(bearer, "user_jae"))
     assert clash.status_code == 409
+
+
+def test_a_mentor_can_change_the_length_while_collecting(client, bearer, sessions, calendar):
+    booking = scheduling.after_triage(sessions, decided(sessions), calendar, FakeMailer(), datetime.now(UTC))
+    path = f"/meetings/{booking.id}"
+    assert client.patch(path, json={"minutes": 60}, headers=headers(bearer, "user_maya")).status_code == 403
+    assert client.patch(path, json={"minutes": 20}, headers=headers(bearer, "user_jae")).status_code == 422
+    changed = client.patch(path, json={"minutes": 60}, headers=headers(bearer, "user_jae"))
+    assert changed.status_code == 200 and changed.json()["minutes"] == 60
+
+    # Green runs follow the new length: a 15-minute overlap is no longer enough.
+    cell = booking.window_start + timedelta(days=1)
+    for who in ("user_maya", "user_jae", "user_kim"):
+        out = mark(client, bearer, booking.id, who, {cell}).json()
+    assert out["bookable"] == []
+    client.patch(path, json={"minutes": 15}, headers=headers(bearer, "user_kim"))
+    out = client.get(f"/meetings/{booking.id}/availability", headers=headers(bearer, "user_kim")).json()
+    assert out["bookable"] == [cell.isoformat().replace("+00:00", "Z")]

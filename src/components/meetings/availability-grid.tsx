@@ -33,6 +33,13 @@ const BOOKED =
   "repeating-linear-gradient(135deg, transparent 0 3px, rgb(0 0 0 / 0.12) 3px 4px)";
 
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const LENGTHS = [15, 30, 45, 60];
+
+/** e.g. "New Zealand Daylight Time", for the note above the grids. */
+const zoneName = () =>
+  new Intl.DateTimeFormat(undefined, { timeZoneName: "long" })
+    .formatToParts(new Date())
+    .find((part) => part.type === "timeZoneName")?.value ?? zone();
 
 /** Local calendar days the window touches, and each cell's start (ms). */
 function layout(windowStart: string, windowEnd: string) {
@@ -67,7 +74,10 @@ export function AvailabilityGrid({
   onChanged: (meeting: Meeting) => void;
 }) {
   const [tz] = useState(zone);
-  const path = `/meetings/${encodeURIComponent(meeting.id)}/availability?timezone=${encodeURIComponent(tz)}`;
+  const [tzName] = useState(zoneName);
+  // The length is in the path so a mentor changing it refetches the green
+  // runs (the API ignores the parameter).
+  const path = `/meetings/${encodeURIComponent(meeting.id)}/availability?timezone=${encodeURIComponent(tz)}&minutes=${meeting.minutes}`;
   const [loaded, setAvailability] = useApiGet<Availability>(path);
   const [edited, setEdited] = useState<Set<number> | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
@@ -110,13 +120,39 @@ export function AvailabilityGrid({
   const isMentor = meeting.myRole === "mentor";
   const waitingFor = meeting.people.filter((p) => !p.filledIn);
 
+  const markable = (t: number) => {
+    const hour = new Date(t).getHours();
+    return inWindow(t) && !booked.has(t) && hour >= FIRST_HOUR && hour < 22;
+  };
+  /** One click marks (or clears) a whole meeting-length block from t,
+   * stopping early at the end of the day or an already-booked time. */
   const apply = (t: number, mode: "add" | "remove") =>
     setEdited((prev) => {
       const next = new Set(prev ?? saved);
-      if (mode === "add") next.add(t);
-      else next.delete(t);
+      for (let i = 0; i < runCells && markable(t + i * CELL); i++) {
+        if (mode === "add") next.add(t + i * CELL);
+        else next.delete(t + i * CELL);
+      }
       return next;
     });
+
+  const changeLength = async (minutes: number) => {
+    if (minutes === meeting.minutes) return;
+    setBusy(true);
+    try {
+      onChanged(
+        await apiFetch<Meeting>(`/meetings/${encodeURIComponent(meeting.id)}`, {
+          method: "PATCH",
+          body: { minutes },
+        }),
+      );
+      setPicked(null);
+    } catch {
+      toast.error("Couldn't change the length. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const save = async () => {
     setBusy(true);
@@ -205,13 +241,45 @@ export function AvailabilityGrid({
 
   return (
     <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted-foreground">
+          Times are shown in your time zone ({tzName}).
+        </p>
+        {isMentor ? (
+          <div
+            role="radiogroup"
+            aria-label="Meeting length"
+            className="flex items-center gap-1.5"
+          >
+            <span className="mr-1 text-sm text-muted-foreground">Length</span>
+            {LENGTHS.map((length) => (
+              <button
+                key={length}
+                type="button"
+                role="radio"
+                aria-checked={meeting.minutes === length}
+                disabled={busy}
+                onClick={() => changeLength(length)}
+                className={cn(
+                  "rounded-full border px-3 py-1 text-sm whitespace-nowrap transition-[background-color,border-color] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  meeting.minutes === length
+                    ? "border-transparent bg-mark"
+                    : "border-foreground/15 hover:border-foreground/40",
+                )}
+              >
+                {length} min
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
       <div className="grid gap-8 lg:grid-cols-2">
         <section className="flex flex-col gap-2">
           <h2 className="label-caps text-subtle">Your times</h2>
           <p className="text-sm text-muted-foreground">
             {availability.suggested
-              ? "Pre-filled from your Google Calendar. Adjust, then save."
-              : "Drag (or tap) the times you're free."}
+              ? `Pre-filled from your Google Calendar. Click a start time to add or remove ${meeting.minutes} minutes, then save.`
+              : `Click a start time to mark ${meeting.minutes} minutes you're free. Drag to mark more.`}
           </p>
           <div
             className="grid select-none"
@@ -269,9 +337,16 @@ export function AvailabilityGrid({
               </Row>
             ))}
           </div>
-          <div className="flex items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-2 pt-2">
             <Button onClick={save} disabled={!dirty || busy}>
               {busy ? "Saving…" : "Save my times"}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => setEdited(new Set())}
+              disabled={mine.size === 0 || busy}
+            >
+              Clear all
             </Button>
             {meeting.myFilledIn && edited === null ? (
               <span className="text-sm text-subtle">Saved</span>
@@ -346,17 +421,14 @@ export function AvailabilityGrid({
                       }}
                       style={{ backgroundColor: groupColour(names.length) }}
                       className={cn(
-                        "flex h-3.5 items-center justify-center border-t border-l border-foreground/[0.07] text-[0.5625rem] leading-none tabular-nums outline-none focus-visible:relative focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
+                        "h-3.5 border-t border-l border-foreground/[0.07] outline-none focus-visible:relative focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
                         row % 4 === 0 && "border-t-foreground/20",
-                        all ? "text-white" : "text-foreground/70",
                         isMentor && bookable.has(t) && "cursor-pointer",
                         !isMentor && "cursor-default",
                         chosen &&
                           "relative z-10 ring-2 ring-foreground ring-inset",
                       )}
-                    >
-                      {names.length > 0 ? `${names.length}/${total}` : ""}
-                    </button>
+                    />
                   );
                 })}
               </Row>

@@ -44,7 +44,7 @@ from app.models import (
     AccountType, Booking, BookingPerson, CheckIn, ConnectionRequest, ConsultingMentor, GoogleConnection,
     MentorProfile, ProgramSettings, StudentProfile, Task, TriageDecision, User,
 )
-from app.notifications import Email, Mailer, _render, app_url, deliver, get_mailer
+from app.notifications import Email, Mailer, _render, app_url, deliver, get_mailer, render_summary
 
 log = logging.getLogger("dapup.scheduling")
 
@@ -229,7 +229,9 @@ def _email(to: str | None, greeting_name: str, subject: str, lines: list[str], b
 MARK = "Mark when you're free on the grid; DapUp fills in what it can from your Google Calendar."
 
 
-def triage_summary(session: Session, check_in: CheckIn, decision: TriageDecision, today: date) -> list[str]:
+def triage_summary(session: Session, check_in: CheckIn, decision: TriageDecision,
+                   today: date) -> list[tuple[str, str | list[str]]]:
+    """The mentor's summary rows: (label, text), or (label, [bullets])."""
     tasks = session.scalars(select(Task).where(Task.student_id == check_in.student_id, Task.done.is_(False))).all()
     missed = [t.title for t in tasks if t.due_on and t.due_on < today]
     upcoming = sorted((t for t in tasks if t.due_on and t.due_on >= today), key=lambda t: t.due_on)
@@ -246,18 +248,40 @@ def triage_summary(session: Session, check_in: CheckIn, decision: TriageDecision
         if (previous.blockers or "") != (check_in.blockers or ""):
             bits.append(f"Last week's blocker was: {previous.blockers or 'nothing'}.")
         changed = " ".join(bits) or "Same confidence and blockers as last week."
-    lines = [
-        f"Finished: {check_in.progress}",
-        f"Missed: {', '.join(missed) if missed else 'Nothing overdue.'}",
-        f"Changed since last check-in: {changed}",
-        f"Blockers: {decision.blockers or check_in.blockers or 'None'}",
-        f"Next deadline: {upcoming[0].title} on {upcoming[0].due_on:%d %b}" if upcoming else "Next deadline: none recorded.",
+    rows: list[tuple[str, str | list[str]]] = [
+        ("Finished", check_in.progress),
+        ("Missed", ", ".join(missed) if missed else "Nothing overdue."),
+        ("Changed since last check-in", changed),
+        ("Blocking them or help wanted",
+         decision.blockers or " ".join(p for p in (check_in.blockers, check_in.help_wanted) if p) or "Nothing"),
+        ("Next deadline", f"{upcoming[0].title} on {upcoming[0].due_on:%d %b}" if upcoming else "None recorded."),
     ]
-    if decision.status != "decided":
-        return lines + ["Meeting: the assistant couldn't decide, so it's your call."]
-    length = "No meeting needed" if decision.decision == "NO_MEETING" else f"{decision.decision} minutes"
-    return lines + [f"Meeting: {length}", f"Why: {decision.reason}",
-                    *(f"Agenda: {item}" for item in decision.agenda)]
+    if decision.status == "decided":
+        rows.append(("Why", decision.reason))
+        if decision.agenda:
+            rows.append(("Agenda", list(decision.agenda)))
+    return rows
+
+
+def summary_email(to: str | None, student: str, booking: Booking, rows: list[tuple[str, str | list[str]]],
+                  collecting: bool) -> Email | None:
+    """"Summary of <student>": the mentor's view of one weekly check-in."""
+    if not to:
+        return None
+    if booking.status == "needs_mentor":
+        highlight, subject_tail = "Your call: the assistant couldn't decide", "needs your decision"
+    elif booking.status == "no_meeting":
+        highlight, subject_tail = "No meeting needed this week", "no meeting needed this week"
+    else:
+        highlight, subject_tail = (f"{booking.minutes}-minute meeting suggested",
+                                   f"{booking.minutes}-minute meeting, mark your times")
+    notes = [MARK, "Once everyone has, any mentor can book a time that works for all."] if collecting else []
+    text, body = render_summary(
+        eyebrow="Weekly check-in", heading=f"Summary of {student}", highlight=highlight, rows=rows, notes=notes,
+        button_text="Mark your times" if collecting else "Open in DapUp",
+        button_url=app_url(f"/app/meetings/{booking.id}"),
+    )
+    return Email(to=to, subject=f"Summary of {student}: {subject_tail}", text=text, html=body)
 
 
 # ---- after the triage agent decides (worker) ------------------------------------
@@ -286,24 +310,19 @@ def after_triage(sessions: sessionmaker[Session], check_in_id, calendar: Calenda
         booking = Booking(kind="triage", check_in_id=check_in_id, student_id=student, title=f"{who[student]} and mentors",
                           reason=decision.reason, agenda=decision.agenda)
         if decision.status != "decided":
-            booking.status, headline = "needs_mentor", "needs your decision"
+            booking.status = "needs_mentor"
         elif decision.decision == "NO_MEETING":
-            booking.status, headline = "no_meeting", "no meeting needed this week"
+            booking.status = "no_meeting"
         else:
             booking.status, booking.minutes = "collecting", int(decision.decision)
             booking.window_start, booking.window_end = new_window(now)
-            headline = f"{booking.minutes}-minute meeting: mark when you're free"
         s.add(booking)
         s.flush()
         s.add_all(BookingPerson(booking_id=booking.id, user_id=m, role="mentor") for m in team)
         s.add(BookingPerson(booking_id=booking.id, user_id=student, role="student"))
 
         collecting = booking.status == "collecting"
-        emails += [_email(inbox[m], who[m], f"{who[student]}: {headline}",
-                          summary + ([MARK, "Once everyone has, any mentor can book a time that works for all."]
-                                     if collecting else []),
-                          "Mark your times" if collecting else "Open in DapUp", booking.id)
-                   for m in team]
+        emails += [summary_email(inbox[m], who[student], booking, summary, collecting) for m in team]
         if collecting:
             emails.append(_email(inbox[student], who[student], "When are you free to meet your mentors?",
                                  [f"Your mentors want a {booking.minutes}-minute meeting this week.", MARK],
@@ -426,6 +445,10 @@ class MeetingIn(_Camel):
 
 class BookIn(_Camel):
     starts_at: datetime
+
+
+class LengthIn(_Camel):
+    minutes: int
 
 
 def _out(session: Session, booking: Booking, user: Principal) -> MeetingOut:
@@ -554,6 +577,23 @@ def request_meeting(body: MeetingIn, user: Me, session: Db, mailer: Mail, backgr
 @router.get("/meetings/{booking_id}", response_model=MeetingOut, response_model_by_alias=True)
 def get_meeting(booking_id: str, user: Me, session: Db) -> MeetingOut:
     return _out(session, _load(session, booking_id, user), user)
+
+
+@router.patch("/meetings/{booking_id}", response_model=MeetingOut, response_model_by_alias=True)
+def change_length(booking_id: str, body: LengthIn, user: Me, session: Db) -> MeetingOut:
+    """A mentor in the meeting changes how long it is while times are still
+    being collected; the green (bookable) runs follow the new length."""
+    booking = _load(session, booking_id, user)
+    me = session.get(BookingPerson, (booking.id, user.user_id))
+    if me is None or me.role != "mentor":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a mentor in this meeting can change its length.")
+    if booking.status != "collecting":
+        raise _conflict("not_open", "This meeting is already booked or closed.")
+    if body.minutes not in LENGTHS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Length must be 15, 30, 45 or 60 minutes.")
+    booking.minutes = body.minutes
+    session.flush()
+    return _out(session, booking, user)
 
 
 @router.get("/meetings/{booking_id}/availability", response_model=AvailabilityOut, response_model_by_alias=True)
