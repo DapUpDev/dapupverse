@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { ArrowRight } from "lucide-react";
+import { useEffect, useState } from "react";
 import { MentorCard } from "@/components/mentors/mentor-card";
 import { ProfileAvatar } from "@/components/profile/profile-avatar";
+import { ButtonLink } from "@/components/ui/button-link";
 import {
   Select,
   SelectContent,
@@ -40,6 +42,11 @@ const WAITING =
 const MOUNTED = 8;
 // Fewer strips above the front card: lift the fan so it still starts at the top.
 const LIFT = ["", "lg:-translate-y-[12.5rem]", "lg:-translate-y-[6.25rem]", ""];
+// The fan deals its next card by itself on wide screens. Hovering or
+// focusing the deck holds it; an arrow, a card or the sentence hands the deck
+// to the visitor for good. Reduced motion: no dealing.
+const DEAL_EVERY_MS = 5000;
+const DEALS = "(min-width: 64rem) and (prefers-reduced-motion: no-preference)";
 const slot =
   "lg:col-start-1 lg:row-start-1 lg:self-start transition-[translate,rotate,scale,opacity] duration-[600ms] ease-desk has-[>button:active]:scale-[0.985] lg:[&>article]:shadow-sheet";
 
@@ -99,6 +106,8 @@ export function HomeDesk() {
   const [service, setService] = useState<ServiceType>(SERVICE_TYPES[0]);
   const [university, setUniversity] = useState("");
   const [frontId, setFrontId] = useState<string>();
+  const [dealing, setDealing] = useState(true);
+  const [held, setHeld] = useState(false);
 
   const universities = [...new Set(mentors.map((m) => m.university))].sort();
   // Until the visitor chooses, start on an exam system someone here studied.
@@ -131,8 +140,27 @@ export function HomeDesk() {
   const at = Math.max(deck.indexOf(front ?? deck[0]), 0);
   const ranked = [...deck.slice(at), ...deck.slice(0, at)];
   const fanned = Math.min(shown.length, FAN.length);
-  const step = (by: number) =>
-    setFrontId(deck[(at + by + deck.length) % deck.length]?.id);
+  const next = (by: number) => deck[(at + by + deck.length) % deck.length]?.id;
+  // The visitor picked a card: the deck is theirs from now on.
+  const take = (id?: string) => {
+    setDealing(false);
+    setFrontId(id);
+  };
+
+  // No deps on purpose: every render restarts the count, so a card always
+  // gets its full time on top.
+  useEffect(() => {
+    if (
+      !dealing ||
+      held ||
+      deck.length < 2 ||
+      !window.matchMedia(DEALS).matches
+    )
+      return;
+    const timer = setTimeout(() => setFrontId(next(1)), DEAL_EVERY_MS);
+    return () => clearTimeout(timer);
+  });
+
   // Rendered in a fixed order so a card keeps its element as its rank changes.
   const mounted = [...ranked].sort((a, b) => a.id.localeCompare(b.id));
   const marked = [chosenSystem, service, university].filter(Boolean);
@@ -147,7 +175,7 @@ export function HomeDesk() {
     <T,>(set: (value: T) => void) =>
     (value: T) => {
       set(value);
-      setFrontId(undefined);
+      take(undefined);
     };
 
   return (
@@ -211,31 +239,29 @@ export function HomeDesk() {
                   "Finding mentors…"
                 ) : mentors.length === 0 ? (
                   "Mentors are being approved. Check back soon."
+                ) : hits.length === 0 ? (
+                  "No mentor matches that yet. Here is everyone who is here."
                 ) : (
                   <>
-                    {hits.length === 0 ? (
-                      "No mentor matches that yet. Here is everyone who is here."
-                    ) : (
-                      <>
-                        <strong className="font-semibold text-foreground">
-                          {hits.length === 1
-                            ? hits[0].name.split(" ")[0]
-                            : plural(hits.length, "mentor", "mentors")}
-                        </strong>{" "}
-                        can help with that.
-                      </>
-                    )}{" "}
-                    <Link
-                      href={hits.length > 1 ? directory : "/mentors"}
-                      className="text-foreground underline"
-                    >
-                      {hits.length > 1
-                        ? `See all ${hits.length}`
-                        : "Browse all mentors"}
-                    </Link>
+                    <strong className="font-semibold text-foreground">
+                      {hits.length === 1
+                        ? hits[0].name.split(" ")[0]
+                        : plural(hits.length, "mentor", "mentors")}
+                    </strong>{" "}
+                    can help with that.
                   </>
                 )}
               </p>
+              {/* The page's one big action: on a phone the nav sits behind
+                  the menu button, so the way in has to be here. */}
+              <ButtonLink
+                href={hits.length > 1 ? directory : "/mentors"}
+                size="lg"
+                className="mt-5"
+              >
+                Find and DapUp mentors
+                <ArrowRight />
+              </ButtonLink>
             </div>
 
             <p className="mt-7 text-sm text-subtle tabular-nums">
@@ -250,6 +276,10 @@ export function HomeDesk() {
         <div
           aria-label="Mentors"
           role="group"
+          onPointerEnter={() => setHeld(true)}
+          onPointerLeave={() => setHeld(false)}
+          onFocus={() => setHeld(true)}
+          onBlur={() => setHeld(false)}
           className={cn(
             "relative z-10 grid gap-4 transition-[translate] duration-[600ms] ease-desk lg:-ml-[4.5rem] lg:pt-[12.5rem]",
             LIFT[fanned],
@@ -277,14 +307,18 @@ export function HomeDesk() {
                       mentor={mentor}
                       primary={rank === 0}
                       marked={hits.includes(mentor) ? marked : []}
-                      onStep={rank === 0 && deck.length > 1 ? step : undefined}
+                      onStep={
+                        rank === 0 && deck.length > 1
+                          ? (by) => take(next(by))
+                          : undefined
+                      }
                     />
                     {inFan && rank > 0 && (
                       <button
                         type="button"
                         aria-label={`Bring ${mentor.name}'s card to the front`}
                         className="absolute inset-0 hidden rounded-[6px] lg:block"
-                        onClick={() => setFrontId(mentor.id)}
+                        onClick={() => take(mentor.id)}
                       />
                     )}
                   </div>
