@@ -123,9 +123,9 @@ def user_prompt(context: dict[str, Any], history: list[str], today: date) -> str
         f"Today is {today}.\n\n"
         f"This week's check-in:\n"
         f"- What I got done: {c['progress'] or '(blank)'}\n"
-        f"- What is blocking me: {c['blockers'] or '(blank)'}\n"
-        f"- Confidence about my next deadline (1-5): {c['confidence'] or '(blank)'}\n"
-        f"- What I want help with: {c['help_wanted'] or '(blank)'}\n\n"
+        f"- What's blocking me or what I want help with: "
+        f"{' '.join(p for p in (c['blockers'], c['help_wanted']) if p) or '(blank)'}\n"
+        f"- Confidence about my next deadline (1-5): {c['confidence'] or '(blank)'}\n\n"
         f"Open tasks:\n{tasks}\n\n"
         f"Last meeting notes ({meeting_text})\n\n"
         f"Relevant history:\n{passages}"
@@ -226,7 +226,10 @@ def db_deps(sessions) -> Deps:
         return [p.text for p in found]
 
     def ask(system: str, user: str) -> tuple[str, str]:
-        reply = llm.complete(system, user, max_tokens=800)
+        # deepseek-v4-pro thinks before it answers, and the thinking counts
+        # against max_tokens: at 800 it once spent the whole budget thinking
+        # and returned an empty reply. The JSON answer itself is ~500 tokens.
+        reply = llm.complete(system, user, max_tokens=4000)
         if reply is None:
             raise llm.LLMError("LLM_PROVIDER is not set")
         # Token counts, for working out the cost per check-in from the log.

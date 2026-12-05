@@ -84,14 +84,75 @@ def app_url(path: str) -> str:
     return os.getenv("APP_BASE_URL", "https://www.dapup.space").rstrip("/") + path
 
 
+# ---- the DapUp look, in email-safe inline styles ------------------------------
+# Warm canvas, one white sheet, a serif headline, spaced caps labels and an
+# ink pill button: the site's design language (DESIGN.md). Web fonts don't
+# load in most mail apps, so the serif is Georgia.
+INK, MUTED, SUBTLE, CANVAS, LINE, MARK = "#0f1218", "#4b5260", "#868c97", "#faf8f5", "#ece8e1", "#b6eaff"
+SERIF = "Georgia,'Times New Roman',serif"
+SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
+
+
+def _esc(value: str) -> str:
+    return html.escape(value)
+
+
+def _shell(inner: str) -> str:
+    return (
+        f'<div style="background:{CANVAS};padding:32px 12px;font-family:{SANS};color:{INK};line-height:1.55">'
+        f'<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;padding:32px 28px;'
+        f'box-shadow:0 1px 2px rgba(15,18,24,0.06),0 8px 24px rgba(15,18,24,0.05)">{inner}</div>'
+        f'<p style="max-width:560px;margin:18px auto 0;font-family:{SERIF};font-size:16px;color:{MUTED}">DapUp</p>'
+        "</div>"
+    )
+
+
+def _label(text: str) -> str:
+    return (f'<p style="margin:0 0 4px;font-size:11px;font-weight:500;letter-spacing:0.14em;'
+            f'text-transform:uppercase;color:{SUBTLE}">{_esc(text)}</p>')
+
+
+def _button(text: str, url: str) -> str:
+    return (f'<p style="margin:28px 0 0"><a href="{_esc(url)}" style="display:inline-block;padding:12px 22px;'
+            f'background:{INK};color:#ffffff;text-decoration:none;border-radius:999px;font-size:14px;'
+            f'font-weight:500">{_esc(text)}</a></p>')
+
+
 def _render(greeting: str, lines: list[str], button_text: str, button_url: str) -> tuple[str, str]:
     text = "\n".join([greeting, "", *lines, "", f"{button_text}: {button_url}", "", "DapUp"])
-    paragraphs = "".join(f"<p>{html.escape(line)}</p>" for line in lines)
-    body = (
-        f"<p>{html.escape(greeting)}</p>{paragraphs}"
-        f'<p><a href="{html.escape(button_url)}" style="display:inline-block;padding:10px 16px;'
-        f'background:#111;color:#fff;text-decoration:none;border-radius:6px">{html.escape(button_text)}</a></p>'
-        "<p style=\"color:#666;font-size:12px\">DapUp</p>"
+    paragraphs = "".join(f'<p style="margin:0 0 12px;font-size:15px">{_esc(line)}</p>' for line in lines)
+    body = _shell(f'<p style="margin:0 0 16px;font-size:15px">{_esc(greeting)}</p>{paragraphs}'
+                  + _button(button_text, button_url))
+    return text, body
+
+
+def render_summary(*, eyebrow: str, heading: str, highlight: str | None,
+                   rows: list[tuple[str, str | list[str]]], notes: list[str],
+                   button_text: str, button_url: str) -> tuple[str, str]:
+    """A titled summary: eyebrow label, serif heading, an optional highlighted
+    line, then labelled rows (a list value becomes bullets). The plain-text
+    part keeps "Label: value" lines for mail apps without HTML."""
+    text_rows = [f"{label}: {item}" for label, value in rows
+                 for item in (value if isinstance(value, list) else [value])]
+    text = "\n".join([heading, "", *([highlight, ""] if highlight else []), *text_rows, "",
+                      *notes, "", f"{button_text}: {button_url}", "", "DapUp"])
+
+    def cell(value: str | list[str]) -> str:
+        if isinstance(value, list):
+            items = "".join(f'<li style="margin:0 0 4px">{_esc(v)}</li>' for v in value)
+            return f'<ul style="margin:0;padding-left:20px;font-size:15px">{items}</ul>'
+        return f'<p style="margin:0;font-size:15px">{_esc(value)}</p>'
+
+    blocks = "".join(f'<div style="padding:14px 0;border-top:1px solid {LINE}">{_label(label)}{cell(value)}</div>'
+                     for label, value in rows)
+    chip = (f'<p style="margin:0 0 20px"><span style="display:inline-block;background:{MARK};border-radius:999px;'
+            f'padding:4px 12px;font-size:14px;font-weight:500">{_esc(highlight)}</span></p>') if highlight else ""
+    note_html = "".join(f'<p style="margin:14px 0 0;font-size:14px;color:{MUTED}">{_esc(n)}</p>' for n in notes)
+    body = _shell(
+        _label(eyebrow)
+        + f'<h1 style="margin:0 0 14px;font-family:{SERIF};font-size:30px;line-height:1.15;font-weight:400;'
+          f'letter-spacing:-0.01em">{_esc(heading)}</h1>'
+        + chip + blocks + note_html + _button(button_text, button_url)
     )
     return text, body
 
@@ -120,11 +181,8 @@ def checkin_email(*, to: str, student_name: str, check_in_id: str, closes: str) 
     text, body = _render(
         f"Hi {student_name or 'there'},",
         ["How did this week go? Your weekly check-in takes about two minutes: "
-         "what you got done, anything blocking you, and whether you'd like help from a mentor.",
-         f"It closes {closes}.",
-         "An AI assistant (DeepSeek, which processes data in China) reads your answers to suggest "
-         "whether you need a meeting; your name and email are not sent. Your mentors make the final call. "
-         "More at https://www.dapup.space/privacy"],
+         "what you got done, and anything blocking you or that you'd like help with.",
+         f"It closes {closes}."],
         "Do this week's check-in", app_url(f"/app/check-ins/{check_in_id}"),
     )
     return Email(to=to, subject="Your DapUp check-in for this week", text=text, html=body)

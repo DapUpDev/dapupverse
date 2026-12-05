@@ -92,15 +92,47 @@ describe("MeetingDetail with the availability grid", () => {
     const mine = screen.getByRole("group", { name: "Your free times" });
     const cells = mine.querySelectorAll("button:not([disabled])");
     expect(cells.length).toBeGreaterThan(100);
+    // One click marks a whole 30-minute meeting: two 15-minute cells.
     await user.click(cells[40]);
     expect(cells[40]).toHaveAttribute("aria-pressed", "true");
+    expect(mine.querySelectorAll('[aria-pressed="true"]')).toHaveLength(2);
 
     await user.click(screen.getByRole("button", { name: "Save my times" }));
     await waitFor(() =>
       expect(apiFetch).toHaveBeenCalledWith(
         expect.stringContaining("/meetings/b1/availability?timezone="),
-        { method: "PUT", body: { slots: [expect.any(String)] } },
+        {
+          method: "PUT",
+          body: { slots: [expect.any(String), expect.any(String)] },
+        },
       ),
+    );
+  });
+
+  it("clears all my marked times", async () => {
+    const user = userEvent.setup();
+    route(MEETING, AVAILABILITY);
+    renderWithProviders(<MeetingDetail meetingId="b1" />, { role: "mentor" });
+
+    const mine = await screen.findByRole("group", { name: "Your free times" });
+    const clear = screen.getByRole("button", { name: "Clear all" });
+    expect(clear).toBeDisabled();
+    await user.click(mine.querySelectorAll("button:not([disabled])")[40]);
+    await user.click(clear);
+    expect(mine.querySelectorAll('[aria-pressed="true"]')).toHaveLength(0);
+  });
+
+  it("lets a mentor change the meeting length", async () => {
+    const user = userEvent.setup();
+    route(MEETING, AVAILABILITY);
+    renderWithProviders(<MeetingDetail meetingId="b1" />, { role: "mentor" });
+
+    await user.click(await screen.findByRole("radio", { name: "45 min" }));
+    await waitFor(() =>
+      expect(apiFetch).toHaveBeenCalledWith("/meetings/b1", {
+        method: "PATCH",
+        body: { minutes: 45 },
+      }),
     );
   });
 

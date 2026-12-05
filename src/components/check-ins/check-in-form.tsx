@@ -150,9 +150,13 @@ function Notice({
 function Answered({ checkIn }: { checkIn: CheckIn }) {
   const rows: [string, string][] = [
     ["What you got done", checkIn.progress],
-    ["What's blocking you", checkIn.blockers || "Nothing"],
+    [
+      "Blocking you or help wanted",
+      // Older check-ins asked these separately.
+      [checkIn.blockers, checkIn.helpWanted].filter(Boolean).join(" ") ||
+        "Nothing",
+    ],
     ["Confidence about your next deadline", `${checkIn.confidence} of 5`],
-    ["What you'd like help with", checkIn.helpWanted || "Nothing"],
   ];
   return (
     <div className="sheet flex flex-col gap-5 p-6 shadow-sheet sm:p-8">
@@ -186,7 +190,6 @@ function AnswerForm({
   const [progress, setProgress] = useState("");
   const [blockers, setBlockers] = useState("");
   const [confidence, setConfidence] = useState<number | null>(null);
-  const [helpWanted, setHelpWanted] = useState("");
   const [errors, setErrors] = useState<{
     progress?: string;
     confidence?: string;
@@ -214,7 +217,6 @@ function AnswerForm({
               progress: progress.trim(),
               blockers: blockers.trim(),
               confidence,
-              helpWanted: helpWanted.trim(),
             },
           },
         ),
@@ -260,17 +262,20 @@ function AnswerForm({
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label htmlFor="checkin-blockers">What&rsquo;s blocking you?</Label>
+        <Label htmlFor="checkin-blockers">
+          What&rsquo;s blocking you, or what would you like help with?
+        </Label>
         <Textarea
           id="checkin-blockers"
           rows={3}
           maxLength={MAX}
           value={blockers}
           onChange={(e) => setBlockers(e.target.value)}
+          placeholder="e.g. Stuck on my USC supplement essay. A second pair of eyes before I submit would help."
           aria-describedby="checkin-blockers-hint"
         />
         <p id="checkin-blockers-hint" className="text-sm text-subtle">
-          Leave it blank if nothing is.
+          Leave it blank if you&rsquo;re all good.
         </p>
       </div>
 
@@ -313,26 +318,6 @@ function AnswerForm({
         <FieldError id="checkin-confidence-error" message={errors.confidence} />
       </fieldset>
 
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="checkin-help">What would you like help with?</Label>
-        <Textarea
-          id="checkin-help"
-          rows={3}
-          maxLength={MAX}
-          value={helpWanted}
-          onChange={(e) => setHelpWanted(e.target.value)}
-          placeholder="e.g. A second pair of eyes on my essay before I submit."
-        />
-      </div>
-
-      <p className="text-sm text-subtle">
-        An AI assistant (DeepSeek, which processes data in China) reads your
-        answers to suggest whether you need a meeting. Your name and email are
-        not sent, and your mentors make the final call.{" "}
-        <a href="/privacy" className="underline underline-offset-2">
-          Privacy policy
-        </a>
-      </p>
       <FieldError id="checkin-form-error" message={errors.form} />
       <div>
         <Button type="submit" disabled={submitting}>

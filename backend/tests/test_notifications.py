@@ -47,7 +47,7 @@ def test_request_emails_the_mentor_and_acceptance_emails_the_student(client, bea
     assert first.subject == "Maya Lin wants to connect with you on DapUp"
     assert "Essay review" in first.text and MESSAGE in first.text
     assert "https://www.dapup.space/app/requests" in first.text and "/app/requests" in first.html
-    assert "<p>Hi Jae Park,</p>" in first.html
+    assert ">Hi Jae Park,</p>" in first.html
 
     accepted = client.post(f"/connections/{response.json()['id']}/accept", headers=mentor(bearer))
     assert accepted.status_code == 200, accepted.text
