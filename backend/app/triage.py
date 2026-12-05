@@ -226,7 +226,10 @@ def db_deps(sessions) -> Deps:
         return [p.text for p in found]
 
     def ask(system: str, user: str) -> tuple[str, str]:
-        reply = llm.complete(system, user, max_tokens=800)
+        # deepseek-v4-pro thinks before it answers, and the thinking counts
+        # against max_tokens: at 800 it once spent the whole budget thinking
+        # and returned an empty reply. The JSON answer itself is ~500 tokens.
+        reply = llm.complete(system, user, max_tokens=4000)
         if reply is None:
             raise llm.LLMError("LLM_PROVIDER is not set")
         # Token counts, for working out the cost per check-in from the log.

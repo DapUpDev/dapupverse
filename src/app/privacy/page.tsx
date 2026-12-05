@@ -200,9 +200,8 @@ export default function PrivacyPage() {
             mainly in Australia and the United States. When that happens we make
             sure they must protect it to a standard comparable to New Zealand
             privacy law. China, where DeepSeek processes check-ins, may not
-            offer comparable protection, so we only send it check-in content and
-            we tell Premier Fellowship students about this before their first
-            check-in. If we ever add a provider that processes your profile or
+            offer comparable protection, so we only send it check-in content,
+            never your name or email address. If we ever add a provider that processes your profile or
             messages for a new purpose, we will update this page first.
           </p>
         </section>
