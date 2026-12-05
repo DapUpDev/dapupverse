@@ -29,7 +29,7 @@ const OPEN: CheckIn = {
 describe("CheckInForm", () => {
   beforeEach(() => apiFetch.mockReset());
 
-  it("asks the four questions, requires an answer and a confidence, then sends them", async () => {
+  it("asks the three questions, requires an answer and a confidence, then sends them", async () => {
     const user = userEvent.setup();
     apiFetch.mockResolvedValueOnce(OPEN);
     renderWithProviders(<CheckInForm checkInId="c1" />, { role: "student" });
@@ -49,19 +49,17 @@ describe("CheckInForm", () => {
       screen.getByLabelText("What did you get done this week?"),
       "Essay draft",
     );
-    await user.type(screen.getByLabelText("What’s blocking you?"), "Too long");
-    await user.click(screen.getByRole("radio", { name: /2\s*A little/ }));
     await user.type(
-      screen.getByLabelText("What would you like help with?"),
-      "Review",
+      screen.getByLabelText(/blocking you, or what would you like help with\?/),
+      "Stuck on my essay",
     );
+    await user.click(screen.getByRole("radio", { name: /2\s*A little/ }));
     apiFetch.mockResolvedValueOnce({
       ...OPEN,
       status: "answered",
       progress: "Essay draft",
-      blockers: "Too long",
+      blockers: "Stuck on my essay",
       confidence: 2,
-      helpWanted: "Review",
       answeredAt: new Date().toISOString(),
     });
     await user.click(screen.getByRole("button", { name: "Send check-in" }));
@@ -70,15 +68,15 @@ describe("CheckInForm", () => {
       method: "PUT",
       body: {
         progress: "Essay draft",
-        blockers: "Too long",
+        blockers: "Stuck on my essay",
         confidence: 2,
-        helpWanted: "Review",
       },
     });
     expect(
       await screen.findByText("Thanks, it’s with your mentor"),
     ).toBeInTheDocument();
     expect(screen.getByText("2 of 5")).toBeInTheDocument();
+    expect(screen.getByText("Stuck on my essay")).toBeInTheDocument();
   });
 
   it("waits for sign-in before asking the API (no token means a 401)", () => {

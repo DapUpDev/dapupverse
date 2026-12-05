@@ -120,7 +120,7 @@ def checkin_email(*, to: str, student_name: str, check_in_id: str, closes: str) 
     text, body = _render(
         f"Hi {student_name or 'there'},",
         ["How did this week go? Your weekly check-in takes about two minutes: "
-         "what you got done, anything blocking you, and whether you'd like help from a mentor.",
+         "what you got done, and anything blocking you or that you'd like help with.",
          f"It closes {closes}."],
         "Do this week's check-in", app_url(f"/app/check-ins/{check_in_id}"),
     )

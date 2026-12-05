@@ -238,10 +238,16 @@ def history_body(row: CheckIn) -> str:
     return "\n\n".join([
         f"Weekly check-in, week of {row.week_start}",
         f"What I got done: {row.progress}",
-        f"What is blocking me: {row.blockers or 'Nothing'}",
+        f"What's blocking me or what I want help with: {blocked_or_help(row.blockers, row.help_wanted) or 'Nothing'}",
         f"Confidence about my next deadline: {row.confidence}/5",
-        f"What I want help with: {row.help_wanted or 'Nothing'}",
     ])
+
+
+def blocked_or_help(blockers: str, help_wanted: str) -> str:
+    """The page asks one question ("What's blocking you, or what would you
+    like help with?") and saves it as blockers; check-ins answered before
+    that may have both."""
+    return " ".join(part for part in (blockers, help_wanted) if part)
 
 
 @router.get("/me/check-ins/{check_in_id}", response_model=CheckInOut, response_model_by_alias=True)
