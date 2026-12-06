@@ -279,7 +279,7 @@ def answer_my_check_in(
     row.progress, row.blockers, row.confidence, row.help_wanted = (
         body.progress, body.blockers, body.confidence, body.help_wanted)
     slots = sorted({s.astimezone(UTC) for s in body.free_slots if s.tzinfo})
-    if any(s.minute % 15 or s.second or s.microsecond or not now < s < now + timedelta(days=8) for s in slots):
+    if any(s.minute % 15 or s.second or s.microsecond or not now < s < now + timedelta(days=9) for s in slots):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Free times must be 15-minute cells in the next week.")
     try:
         row.free_timezone = ZoneInfo(body.timezone).key if body.timezone else None

@@ -1,6 +1,6 @@
 """Meetings, scheduled the when2meet way.
 
-Every meeting that needs a time starts 'collecting': a 7-day window of
+Every meeting that needs a time starts 'collecting': an 8-day window of
 15-minute cells. Each person marks the cells they're free (the page shows
 07:00-22:00 in their own time zone, pre-filled from Google Calendar when
 it's connected: busy times off, the rest on). The group view colours each
@@ -49,7 +49,9 @@ from app.notifications import Email, Mailer, _render, app_url, deliver, get_mail
 log = logging.getLogger("dapup.scheduling")
 
 CELL = timedelta(minutes=15)
-WINDOW = timedelta(days=7)
+# Eight days, so the window runs from today through the same weekday next
+# week in full, wherever the people are. Days with no time inside it are hidden.
+WINDOW = timedelta(days=8)
 DAY_START, DAY_END = time(7), time(22)  # the grid's hours, in each viewer's own time zone
 LENGTHS = (15, 30, 45, 60)
 MAX_PEOPLE = 5

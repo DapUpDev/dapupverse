@@ -35,7 +35,7 @@ def run(start: datetime, cells: int) -> set[datetime]:
 
 def test_window_starts_on_a_quarter_hour_an_hour_out_and_lasts_a_week():
     start, end = scheduling.new_window(datetime(2026, 10, 15, 16, 7, tzinfo=UTC))
-    assert start == datetime(2026, 10, 15, 17, 15, tzinfo=UTC) and end - start == timedelta(days=7)
+    assert start == datetime(2026, 10, 15, 17, 15, tzinfo=UTC) and end - start == timedelta(days=8)
 
 
 def test_grid_is_7am_to_10pm_in_the_viewers_own_zone():
@@ -192,7 +192,7 @@ def test_a_meeting_decision_emails_the_team_and_opens_a_grid(sessions, mailer, c
     check_in = decided(sessions)
     booking = scheduling.after_triage(sessions, check_in, calendar, mailer, THURSDAY)
     assert (booking.status, booking.minutes, booking.starts_at) == ("collecting", 30, None)
-    assert booking.window_end - booking.window_start == timedelta(days=7) and booking.window_start > THURSDAY
+    assert booking.window_end - booking.window_start == timedelta(days=8) and booking.window_start > THURSDAY
 
     jae = mailer.to("jae@gmail.com")[0]
     assert jae.subject == "Summary of Maya Lin: 30-minute meeting, mark your times"
