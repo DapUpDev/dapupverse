@@ -288,6 +288,8 @@ class Booking(Base):
     # 'collecting': the 7-day window people mark their free 15-minute cells in.
     window_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     window_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # One-to-one: the times the mentor offered; status is 'proposed' until the student picks one.
+    offered: Mapped[list[datetime] | None] = mapped_column(ARRAY(DateTime(timezone=True)))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

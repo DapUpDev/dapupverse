@@ -378,3 +378,41 @@ def test_a_mentor_can_change_the_length_while_collecting(client, bearer, session
     client.patch(path, json={"minutes": 15}, headers=headers(bearer, "user_kim"))
     out = client.get(f"/meetings/{booking.id}/availability", headers=headers(bearer, "user_kim")).json()
     assert out["bookable"] == [cell.isoformat().replace("+00:00", "Z")]
+
+
+def test_one_to_one_the_mentor_offers_times_and_the_student_picks_one(client, bearer, sessions, mailer, calendar):
+    maya, jae = headers(bearer, "user_maya"), headers(bearer, "user_jae")
+    made = client.post("/meetings", json={"peopleIds": ["user_jae"], "minutes": 30}, headers=maya).json()
+    with sessions() as s:
+        window = s.get(Booking, made["id"]).window_start
+    a, b = window + timedelta(days=1), window + timedelta(days=2)
+    url = f"/meetings/{made['id']}"
+
+    offer = {"times": [b.isoformat(), a.isoformat()]}
+    assert client.post(f"{url}/offer", json=offer, headers=maya).status_code == 403  # mentors offer
+    off_grid = {"times": [(a + timedelta(minutes=5)).isoformat()]}
+    assert client.post(f"{url}/offer", json=off_grid, headers=jae).status_code == 422
+    offered = client.post(f"{url}/offer", json=offer, headers=jae).json()
+    assert offered["status"] == "proposed" and len(offered["offered"]) == 2
+    assert mailer.to("user_maya@example.com")[-1].subject == "Pick a time to meet Jae Park"
+
+    assert client.post(f"{url}/accept", json={"startsAt": a.isoformat()}, headers=jae).status_code == 403
+    other = client.post(f"{url}/accept", json={"startsAt": (a + Q).isoformat()}, headers=maya)
+    assert other.status_code == 409 and other.json()["detail"]["code"] == "not_offered"
+
+    # "None of these work" sends it back to the planner and tells the mentor.
+    assert client.post(f"{url}/reopen", headers=maya).json()["status"] == "collecting"
+    assert mailer.to("jae@gmail.com")[-1].subject == "Maya Lin can't make those times"
+
+    client.post(f"{url}/offer", json=offer, headers=jae)
+    booked = client.post(f"{url}/accept", json={"startsAt": a.isoformat()}, headers=maya).json()
+    assert (booked["status"], booked["startsAt"]) == ("confirmed", a.isoformat().replace("+00:00", "Z"))
+    assert len(calendar.events) == 1
+    assert mailer.to("user_maya@example.com")[-1].subject.startswith("Booked:")
+
+
+def test_groups_cannot_use_offers(client, bearer, sessions, mailer, calendar):
+    booking = scheduling.after_triage(sessions, decided(sessions), calendar, FakeMailer(), datetime.now(UTC))
+    body = {"times": [(booking.window_start + timedelta(days=1)).isoformat()]}
+    response = client.post(f"/meetings/{booking.id}/offer", json=body, headers=headers(bearer, "user_jae"))
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "group"

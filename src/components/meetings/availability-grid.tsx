@@ -143,6 +143,7 @@ export function AvailabilityGrid({
 }) {
   const [tz] = useState(zone);
   const [tzName] = useState(zoneName);
+  const [now] = useState(() => Date.now()); // render stays pure
   const wide = useSyncExternalStore(
     watchWide,
     () => window.matchMedia(WIDE).matches,
@@ -156,6 +157,7 @@ export function AvailabilityGrid({
   const [picked, setPicked] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [dayIndex, setDayIndex] = useState<number | null>(null);
+  const [offer, setOffer] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const drag = useRef<"add" | "remove" | null>(null);
   const lastPointer = useRef<string>("mouse");
@@ -292,6 +294,33 @@ export function AvailabilityGrid({
         error instanceof ApiError && error.status !== 500
           ? error.message
           : "Couldn't book it. Try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // One mentor and one student: the mentor offers up to three times and the
+  // student picks one. Groups book a time that works for everyone.
+  const offering = isMentor && meeting.people.length === 2;
+  const sendOffer = async () => {
+    setBusy(true);
+    try {
+      onChanged(
+        await apiFetch<Meeting>(
+          `/meetings/${encodeURIComponent(meeting.id)}/offer`,
+          {
+            method: "POST",
+            body: { times: offer.map((t) => new Date(t).toISOString()) },
+          },
+        ),
+      );
+      toast.success("Offered. They'll get an email to pick one.");
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError && error.status !== 500
+          ? error.message
+          : "Couldn't offer those times. Try again.",
       );
     } finally {
       setBusy(false);
@@ -607,9 +636,25 @@ export function AvailabilityGrid({
     </div>
   );
 
+  // When offering and nothing overlaps yet (the student hasn't marked
+  // times), the mentor's own free blocks are what can be offered.
+  const own = () => {
+    return days
+      .flatMap((d) =>
+        runs(ROWS, (row) => mine.has(cell(d, row)) && markable(cell(d, row)))
+          .filter(([from, to]) => to - from >= runCells)
+          .map(([from]) => cell(d, from)),
+      )
+      .filter((t) => t > now)
+      .map((t) => new Date(t).toISOString());
+  };
   // Best first, skipping starts that overlap one already listed, so the
   // list offers different times and not the same hour four ways.
-  const candidates = availability.bookable
+  const candidates = (
+    offering && availability.bookable.length === 0
+      ? own()
+      : availability.bookable
+  )
     .reduce<string[]>(
       (kept, iso) =>
         kept.some(
@@ -623,13 +668,15 @@ export function AvailabilityGrid({
   const side = (
     <section className="flex flex-col gap-3">
       <h2 className="font-display text-2xl leading-tight tracking-[-0.01em]">
-        Works for everyone
+        {offering ? "Offer times" : "Works for everyone"}
       </h2>
       {candidates.length === 0 ? (
         <p className="rounded-[6px] border border-dashed border-foreground/25 p-4 text-sm text-muted-foreground">
-          {waitingFor.length > 0
-            ? `Waiting for ${waitingFor.map((p) => p.name).join(", ")}.`
-            : `No ${meeting.minutes} minutes work for everyone yet. Mark more times, or try a shorter meeting.`}
+          {offering
+            ? "Mark when you're free on the planner, then choose up to three times to offer."
+            : waitingFor.length > 0
+              ? `Waiting for ${waitingFor.map((p) => p.name).join(", ")}.`
+              : `No ${meeting.minutes} minutes work for everyone yet. Mark more times, or try a shorter meeting.`}
         </p>
       ) : (
         <>
@@ -652,13 +699,14 @@ export function AvailabilityGrid({
                     <span
                       className={cn(
                         "font-medium whitespace-nowrap tabular-nums",
-                        picked === t && "-mx-1 rounded-[3px] bg-mark px-1",
+                        (offering ? offer.includes(t) : picked === t) &&
+                          "-mx-1 rounded-[3px] bg-mark px-1",
                       )}
                     >
                       {formatShortDay(new Date(t))} ·{" "}
                       {range(t, t + runCells * CELL)}
                     </span>
-                    {index === 0 ? (
+                    {index === 0 && availability.bookable.length > 0 ? (
                       <span className="label-caps text-subtle">
                         Recommended
                       </span>
@@ -681,8 +729,16 @@ export function AvailabilityGrid({
                   {isMentor ? (
                     <button
                       type="button"
-                      aria-pressed={picked === t}
-                      onClick={() => setPicked(t)}
+                      aria-pressed={offering ? offer.includes(t) : picked === t}
+                      onClick={() =>
+                        offering
+                          ? setOffer((was) =>
+                              was.includes(t)
+                                ? was.filter((x) => x !== t)
+                                : [...was, t].slice(-3),
+                            )
+                          : setPicked(t)
+                      }
                       className="block w-full py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {body}
@@ -694,7 +750,33 @@ export function AvailabilityGrid({
               );
             })}
           </ul>
-          {isMentor ? (
+          {offering ? (
+            <>
+              <Button
+                size="lg"
+                onClick={sendOffer}
+                disabled={offer.length === 0 || busy}
+              >
+                {offer.length === 0 ? (
+                  "Choose up to three"
+                ) : busy ? (
+                  "Offering…"
+                ) : (
+                  <>
+                    Offer{" "}
+                    {offer.length === 1
+                      ? "this time"
+                      : `these ${offer.length} times`}
+                    <ArrowRight />
+                  </>
+                )}
+              </Button>
+              <p className="text-sm text-subtle">
+                {others[0]?.name.split(" ")[0] ?? "They"} picks one and
+                it&rsquo;s booked on both calendars.
+              </p>
+            </>
+          ) : isMentor ? (
             <>
               <Button
                 size="lg"

@@ -38,6 +38,7 @@ const MEETING: Meeting = {
   requestedBy: null,
   myRole: "mentor",
   myFilledIn: false,
+  offered: [],
   people: [
     {
       id: "s",
@@ -54,13 +55,23 @@ const MEETING: Meeting = {
       calendarConnected: true,
       me: true,
     },
+    {
+      id: "k",
+      name: "Kim Ito",
+      role: "mentor",
+      filledIn: true,
+      calendarConnected: false,
+    },
   ],
 };
+
+/** One mentor and one student: the offer flow. */
+const PAIR: Meeting = { ...MEETING, people: MEETING.people.slice(0, 2) };
 
 const AVAILABILITY: Availability = {
   mine: [],
   suggested: false,
-  cells: [{ start: GREEN, free: ["s", "m"] }],
+  cells: [{ start: GREEN, free: ["s", "m", "k"] }],
   bookable: [GREEN],
   blocked: [],
 };
@@ -202,6 +213,69 @@ describe("MeetingDetail with the availability grid", () => {
     expect(
       screen.queryByRole("button", { name: /^Book / }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("One mentor, one student", () => {
+  beforeEach(() => {
+    apiFetch.mockReset();
+  });
+
+  it("the mentor offers times instead of booking", async () => {
+    const user = userEvent.setup();
+    apiFetch.mockImplementation(async (path: string) =>
+      path.includes("/availability")
+        ? AVAILABILITY
+        : path.endsWith("/offer")
+          ? { ...PAIR, status: "proposed", offered: [GREEN] }
+          : PAIR,
+    );
+    renderWithProviders(<MeetingDetail meetingId="b1" />, { role: "mentor" });
+
+    await user.click(
+      await screen.findByRole("button", { name: /Recommended/ }),
+    );
+    await user.click(screen.getByRole("button", { name: /Offer this time/ }));
+    await waitFor(() =>
+      expect(apiFetch).toHaveBeenCalledWith("/meetings/b1/offer", {
+        method: "POST",
+        body: { times: [GREEN] },
+      }),
+    );
+    expect(
+      await screen.findByText("Waiting for Maya to pick"),
+    ).toBeInTheDocument();
+  });
+
+  it("the student picks one of the offered times", async () => {
+    const user = userEvent.setup();
+    const offered: Meeting = {
+      ...PAIR,
+      status: "proposed",
+      offered: [GREEN],
+      myRole: "student",
+      people: [
+        { ...PAIR.people[0], me: true },
+        { ...PAIR.people[1], me: false, timezone: "America/Los_Angeles" },
+      ],
+    };
+    apiFetch.mockImplementation(async (path: string) =>
+      path.endsWith("/accept")
+        ? { ...offered, status: "confirmed", startsAt: GREEN }
+        : offered,
+    );
+    renderWithProviders(<MeetingDetail meetingId="b1" />, { role: "student" });
+
+    expect(await screen.findByText("Pick a time with Jae")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /for Jae/ }));
+    await user.click(screen.getByRole("button", { name: /^Confirm / }));
+    await waitFor(() =>
+      expect(apiFetch).toHaveBeenCalledWith("/meetings/b1/accept", {
+        method: "POST",
+        body: { startsAt: GREEN },
+      }),
+    );
+    expect(await screen.findByText("Booked")).toBeInTheDocument();
   });
 });
 

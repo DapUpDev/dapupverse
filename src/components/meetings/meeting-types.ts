@@ -39,6 +39,8 @@ export type Meeting = {
   myRole: MeetingPerson["role"] | null;
   myFilledIn: boolean | null;
   people: MeetingPerson[];
+  /** One-to-one: times the mentor offered (ISO, UTC) while "proposed". */
+  offered: string[];
 };
 
 export type Availability = {
@@ -55,7 +57,7 @@ export type Availability = {
 
 export const STATUS: Record<MeetingStatus, [ConnectionState, string]> = {
   collecting: ["pending", "Finding a time"],
-  proposed: ["pending", "Waiting for answers"],
+  proposed: ["pending", "Times offered"],
   no_slot: ["pending", "Picking a time"],
   needs_mentor: ["pending", "Mentor to decide"],
   confirmed: ["accepted", "Booked"],
