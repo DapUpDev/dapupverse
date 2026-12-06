@@ -15,7 +15,22 @@ import { cn } from "@/lib/utils";
 const HALF = 30 * 60 * 1000;
 const FIRST_HOUR = 7;
 const LAST_HOUR = 22;
-const DAYS = 6; // tomorrow onwards: all of it is inside the meeting's 7-day window
+// Today through the same weekday next week: the meeting window is 8 days.
+const DAYS = 8;
+// The meeting window opens about an hour after the check-in is sent in.
+const LEAD = 60 * 60 * 1000;
+
+/** A day's half hours (ms), from `earliest` on. */
+const rowsOf = (date: Date, earliest: number) =>
+  Array.from({ length: (LAST_HOUR - FIRST_HOUR) * 2 }, (_, i) =>
+    new Date(
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate(),
+      FIRST_HOUR,
+      i * 30,
+    ).getTime(),
+  ).filter((t) => t >= earliest);
 
 /** Each chosen half hour as its two 15-minute cells, the grid's unit. */
 export const toCells = (value: Set<number>) =>
@@ -39,17 +54,14 @@ export function FreeTimesPicker({
   const [open, setOpen] = useState(false);
   const [day, setDay] = useState(0);
   // Fixed at first render so the list doesn't shift at midnight.
+  const [earliest] = useState(() => Date.now() + LEAD);
   const [days] = useState(() => {
     const today = new Date();
     return Array.from(
       { length: DAYS },
       (_, i) =>
-        new Date(
-          today.getFullYear(),
-          today.getMonth(),
-          today.getDate() + 1 + i,
-        ),
-    );
+        new Date(today.getFullYear(), today.getMonth(), today.getDate() + i),
+    ).filter((d) => rowsOf(d, earliest).length > 0); // e.g. today, late at night
   });
   const [tzName] = useState(zoneName);
 
@@ -72,15 +84,7 @@ export function FreeTimesPicker({
   }
 
   const date = days[day];
-  const rows = Array.from({ length: (LAST_HOUR - FIRST_HOUR) * 2 }, (_, i) =>
-    new Date(
-      date.getFullYear(),
-      date.getMonth(),
-      date.getDate(),
-      FIRST_HOUR,
-      i * 30,
-    ).getTime(),
-  );
+  const rows = rowsOf(date, earliest);
   const toggle = (t: number) => {
     const next = new Set(value);
     if (!next.delete(t)) next.add(t);
@@ -92,7 +96,14 @@ export function FreeTimesPicker({
       <p className="text-sm text-muted-foreground">
         Tap the times you could meet. Shown in your time zone ({tzName}).
       </p>
-      <div role="group" aria-label="Day" className="grid grid-cols-6 gap-0.5">
+      <div
+        role="group"
+        aria-label="Day"
+        className="grid gap-0.5"
+        style={{
+          gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
+        }}
+      >
         {days.map((d, i) => (
           <button
             key={d.getTime()}

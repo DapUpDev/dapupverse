@@ -131,7 +131,11 @@ function layout(windowStart: string, windowEnd: string) {
       (row % 4) * 15,
     ).getTime();
   const inWindow = (t: number) => t >= start && t < end;
-  return { days, cell, inWindow };
+  // Only days with at least one quarter hour inside the window.
+  const shown = days.filter((day) =>
+    Array.from({ length: ROWS }, (_, row) => cell(day, row)).some(inWindow),
+  );
+  return { days: shown, cell, inWindow };
 }
 
 export function AvailabilityGrid({
