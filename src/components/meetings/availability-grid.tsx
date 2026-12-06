@@ -34,6 +34,9 @@ const BOOKED =
 
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const LENGTHS = [15, 30, 45, 60];
+// Stacked on narrow screens; side by side, each column is a subgrid of the
+// same four rows.
+const column = "flex flex-col gap-2 lg:row-span-4 lg:grid lg:grid-rows-subgrid";
 
 /** e.g. "New Zealand Daylight Time", for the note above the grids. */
 const zoneName = () =>
@@ -273,8 +276,11 @@ export function AvailabilityGrid({
           </div>
         ) : null}
       </div>
-      <div className="grid gap-8 lg:grid-cols-2">
-        <section className="flex flex-col gap-2">
+      {/* Side by side, the two columns share four rows (label, hint, grid,
+          footer), so a longer hint on one side can't push its grid out of
+          line with the other. */}
+      <div className="grid gap-8 lg:grid-cols-2 lg:gap-y-2">
+        <section className={column}>
           <h2 className="label-caps text-subtle">Your times</h2>
           <p className="text-sm text-muted-foreground">
             {availability.suggested
@@ -354,7 +360,7 @@ export function AvailabilityGrid({
           </div>
         </section>
 
-        <section className="flex flex-col gap-2">
+        <section className={column}>
           <h2 className="label-caps text-subtle">Everyone</h2>
           <p className="text-sm text-muted-foreground">
             {waitingFor.length > 0
