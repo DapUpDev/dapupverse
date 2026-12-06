@@ -41,15 +41,22 @@ export function MentorCard({
   primary = false,
   marked = [],
   onStep,
+  className,
 }: {
   mentor: Mentor;
   primary?: boolean;
+  className?: string;
   marked?: string[];
   /** With `primary`: draws arrows over the photo that step to another mentor. */
   onStep?: (by: 1 | -1) => void;
 }) {
   return (
-    <article className="sheet relative flex h-full flex-col p-5 transition-[scale] duration-150 ease-out active:scale-[0.985] hover:shadow-sheet has-focus-visible:shadow-sheet has-focus-visible:ring-2 has-focus-visible:ring-ring">
+    <article
+      className={cn(
+        "sheet relative flex h-full flex-col p-5 transition-[scale] duration-150 ease-out active:scale-[0.985] hover:shadow-sheet has-focus-visible:shadow-sheet has-focus-visible:ring-2 has-focus-visible:ring-ring",
+        className,
+      )}
+    >
       <div className={cn("flex items-start gap-4", primary && "flex-col")}>
         {primary ? (
           <div className="relative w-full">
@@ -132,5 +139,58 @@ export function MentorCard({
         <ArrowRight />
       </span>
     </article>
+  );
+}
+
+/**
+ * On a phone: a square photo with the name and school over it, two to a
+ * row. Phones can't hover, so a tap opens the whole card (`onOpen`).
+ */
+export function MentorTile({
+  mentor,
+  onOpen,
+  className,
+}: {
+  mentor: Mentor;
+  onOpen: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      onClick={onOpen}
+      className={cn(
+        "relative aspect-square overflow-hidden rounded-[6px] text-left shadow-sheet outline-none transition-[scale] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.97]",
+        className,
+      )}
+    >
+      <ProfileAvatar
+        name={mentor.name}
+        avatarUrl={mentor.avatarUrl}
+        className="absolute inset-0 size-full rounded-none [&_[data-slot=avatar-fallback]]:pb-8 [&_[data-slot=avatar-fallback]]:text-3xl"
+      />
+      {/* Over a photo, a dark fade under the words so they read on any
+          picture; over initials, plain ink. */}
+      <span
+        className={cn(
+          "absolute inset-x-0 bottom-0 px-2.5 pt-10 pb-2.5",
+          mentor.avatarUrl &&
+            "bg-linear-to-t from-black/75 via-black/45 to-transparent text-white",
+        )}
+      >
+        <span className="block truncate font-display text-lg leading-tight font-semibold">
+          {mentor.name}
+        </span>
+        <span
+          className={cn(
+            "mt-0.5 block truncate text-xs",
+            mentor.avatarUrl ? "text-white/85" : "text-muted-foreground",
+          )}
+        >
+          {mentor.university}
+        </span>
+      </span>
+    </button>
   );
 }
