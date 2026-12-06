@@ -96,3 +96,17 @@ def test_answers_are_validated(client, bearer, make_check_in, queued, change):
     response = client.put(f"/me/check-ins/{check_in_id}", json={**ANSWER, **change}, headers=maya(bearer))
     assert response.status_code == 422
     assert queued == []
+
+
+def test_free_times_are_saved_with_the_answer(client, bearer, make_check_in, queued, fake_storage):
+    start = (datetime.now(UTC) + timedelta(days=2)).replace(minute=0, second=0, microsecond=0)
+    slots = [(start + timedelta(minutes=15 * i)).isoformat() for i in range(4)]
+    check_in_id = make_check_in()
+    body = {**ANSWER, "freeSlots": slots, "timezone": "Pacific/Auckland"}
+    assert client.put(f"/me/check-ins/{check_in_id}", json=body, headers=maya(bearer)).status_code == 200
+    with sessionmaker(bind=get_engine())() as s:
+        row = s.get(CheckIn, check_in_id)
+        assert (len(row.free_slots), row.free_slots[0], row.free_timezone) == (4, start, "Pacific/Auckland")
+
+    off_grid = {**ANSWER, "freeSlots": [(start + timedelta(minutes=7)).isoformat()]}
+    assert client.put(f"/me/check-ins/{make_check_in()}", json=off_grid, headers=maya(bearer)).status_code == 422

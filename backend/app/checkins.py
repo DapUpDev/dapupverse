@@ -211,6 +211,9 @@ class CheckInAnswer(_Camel):
     blockers: str = Field(default="", max_length=2000)
     confidence: int = Field(ge=1, le=5)
     help_wanted: str = Field(default="", max_length=2000)
+    # Optional: when they could meet this week (15-minute cell starts).
+    free_slots: list[datetime] = Field(default_factory=list, max_length=7 * 15 * 4)
+    timezone: str = Field(default="", max_length=64)
 
 
 def _out(row: CheckIn) -> CheckInOut:
@@ -275,6 +278,14 @@ def answer_my_check_in(
         raise _conflict("closed", "This check-in has closed. The next one arrives next week.")
     row.progress, row.blockers, row.confidence, row.help_wanted = (
         body.progress, body.blockers, body.confidence, body.help_wanted)
+    slots = sorted({s.astimezone(UTC) for s in body.free_slots if s.tzinfo})
+    if any(s.minute % 15 or s.second or s.microsecond or not now < s < now + timedelta(days=8) for s in slots):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Free times must be 15-minute cells in the next week.")
+    try:
+        row.free_timezone = ZoneInfo(body.timezone).key if body.timezone else None
+    except (KeyError, ValueError):
+        row.free_timezone = None
+    row.free_slots = slots or None
     row.status, row.answered_at = "answered", now
     session.commit()  # the answer is saved before anything else can fail
 
