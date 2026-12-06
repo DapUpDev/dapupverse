@@ -8,6 +8,10 @@ export type MeetingPerson = {
   role: "student" | "mentor";
   filledIn: boolean;
   calendarConnected: boolean;
+  /** The signed-in person. */
+  me?: boolean;
+  /** IANA zone they marked their times from, once they have. */
+  timezone?: string | null;
 };
 
 export type MeetingStatus =

@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MeetingDetail } from "@/components/meetings/meeting-detail";
 import { RequestMeeting } from "@/components/meetings/request-meeting";
@@ -52,6 +52,7 @@ const MEETING: Meeting = {
       role: "mentor",
       filledIn: false,
       calendarConnected: true,
+      me: true,
     },
   ],
 };
@@ -79,6 +80,29 @@ function route(meeting: Meeting, availability: Availability) {
 describe("MeetingDetail with the availability grid", () => {
   beforeEach(() => {
     apiFetch.mockReset();
+    // A wide screen: the week grid. (The default stub says narrow.)
+    const narrow = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((q) => ({
+      ...narrow(q),
+      matches: true,
+    }));
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("on a phone, taps a row to mark half an hour", async () => {
+    vi.restoreAllMocks();
+    const user = userEvent.setup();
+    route(MEETING, AVAILABILITY);
+    renderWithProviders(<MeetingDetail meetingId="b1" />, { role: "mentor" });
+
+    const mine = await screen.findByRole("group", { name: "Your free times" });
+    await user.click(within(mine).getByRole("button", { name: /Tuesday.*11/ }));
+    const nine = within(mine).getByRole("button", { name: /^9:00.AM/ });
+    await user.click(nine);
+    expect(nine).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(mine).getByRole("button", { name: /^9:30.AM/ }),
+    ).toHaveTextContent("Nobody else free");
   });
 
   it("marks a cell and saves my times", async () => {
@@ -173,7 +197,7 @@ describe("MeetingDetail with the availability grid", () => {
     renderWithProviders(<MeetingDetail meetingId="b1" />, { role: "student" });
     expect(await screen.findByText(/Recommended/)).toBeInTheDocument();
     expect(
-      screen.getByText("A mentor will book a green time."),
+      screen.getByText("A mentor will book one of these."),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /^Book / }),
