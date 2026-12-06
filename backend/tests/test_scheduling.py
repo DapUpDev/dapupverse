@@ -162,6 +162,20 @@ def decided(sessions, decision="30", status="decided"):
     return c.id
 
 
+def test_free_times_from_the_check_in_fill_the_students_side(sessions, mailer, calendar):
+    check_in = decided(sessions)
+    inside = [THURSDAY.replace(minute=0) + timedelta(days=1, minutes=15 * i) for i in range(6)]
+    with sessions.begin() as s:
+        row = s.get(CheckIn, check_in)
+        row.free_slots, row.free_timezone = inside + [THURSDAY + timedelta(days=30)], "Pacific/Auckland"
+    booking = scheduling.after_triage(sessions, check_in, calendar, mailer, THURSDAY)
+    with sessions() as s:
+        maya = s.get(BookingPerson, (booking.id, "user_maya"))
+        assert (maya.slots, maya.timezone) == (inside, "Pacific/Auckland") and maya.filled_at  # only cells in the window
+    assert "Free to meet: Maya Lin marked 1.5 hours." in mailer.to("jae@gmail.com")[0].text
+    assert mailer.to("user_maya@example.com") == []  # nothing left to ask the student
+
+
 def headers(bearer, who):
     return bearer(sub=who, metadata=MENTOR) if who != "user_maya" else bearer(sub=who, email="user_maya@example.com")
 

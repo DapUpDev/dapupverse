@@ -168,6 +168,10 @@ class CheckIn(Base):
     confidence: Mapped[int | None] = mapped_column(SmallInteger)
     help_wanted: Mapped[str] = mapped_column(Text, server_default="")
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the student could meet, given with the answer: 15-minute cell
+    # starts (UTC) and the zone they were picked in. Copied onto the meeting.
+    free_slots: Mapped[list[datetime] | None] = mapped_column(ARRAY(DateTime(timezone=True)))
+    free_timezone: Mapped[str | None] = mapped_column(String(64))
 
 
 class Document(Base):

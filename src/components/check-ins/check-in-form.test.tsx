@@ -54,6 +54,11 @@ describe("CheckInForm", () => {
       "Stuck on my essay",
     );
     await user.click(screen.getByRole("radio", { name: /2\s*A little/ }));
+    // Optional: one half hour free becomes two 15-minute cells.
+    await user.click(
+      screen.getByRole("button", { name: "Add times you’re free to meet" }),
+    );
+    await user.click(screen.getByRole("button", { name: /^9:00.AM/ }));
     apiFetch.mockResolvedValueOnce({
       ...OPEN,
       status: "answered",
@@ -70,6 +75,8 @@ describe("CheckInForm", () => {
         progress: "Essay draft",
         blockers: "Stuck on my essay",
         confidence: 2,
+        freeSlots: [expect.any(String), expect.any(String)],
+        timezone: expect.any(String),
       },
     });
     expect(

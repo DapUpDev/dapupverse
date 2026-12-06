@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DapUp scheduling: design proposal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@400;500;600&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--desk:#faf8f5;--ink:#16181d;--ink-2:#454a54;--ink-3:#5e6470;--mark:#b6eaff;--muted:#f2f3f6;--accent:#e9ebef;--secondary:#e2e5ea;
+--line:rgb(22 24 29/.12);--perf:rgb(22 24 29/.25);--red:#b42318;
+--paper:0 1px 0 rgb(22 24 29/.04),0 1px 3px rgb(22 24 29/.09);
+--lift:0 1px 0 rgb(22 24 29/.04),0 2px 4px -1px rgb(22 24 29/.06),0 22px 44px -22px rgb(22 24 29/.28);
+--pop:0 1px 2px rgb(22 24 29/.08),0 16px 32px -12px rgb(22 24 29/.28);
+--ease:cubic-bezier(.16,1,.3,1);--serif:"EB Garamond",Georgia,serif;--sans:"Geist",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0}
+html{scrollbar-color:#b9bec8 var(--desk);scroll-behavior:smooth}
+body{background:var(--desk);color:var(--ink);font:16px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+::selection{background:var(--mark)}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+mark{background:var(--mark);color:inherit;padding:0 .15em;margin:0 -.15em;border-radius:3px}
+.num{font-variant-numeric:tabular-nums}
+.caps{font:500 11px/1.3 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3)}
+.meta{font-size:13px;color:var(--ink-3)}
+.sheet{background:#fff;border-radius:6px;box-shadow:var(--paper)}
+.lift{box-shadow:var(--lift)}
+.perf{border:0;border-top:1px dashed var(--perf)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:999px;font:500 14px var(--sans);white-space:nowrap;
+ border:1px solid rgb(22 24 29/.1);background:rgb(255 255 255/.65);backdrop-filter:blur(16px) saturate(160%);
+ box-shadow:inset 0 1px 0 rgb(255 255 255/.9),inset 0 0 0 1px rgb(255 255 255/.4),0 1px 2px rgb(0 0 0/.06),0 10px 24px -12px rgb(0 0 0/.3);
+ transition:transform .15s ease-out,background-color .15s}
+.btn:hover{background:rgb(255 255 255/.85)}.btn:active{transform:scale(.97)}
+.btn.lg{height:44px;padding:0 20px;font-size:16px}
+.btn.out{background:#fff;border-color:var(--perf);box-shadow:none}.btn.out:hover{background:var(--muted)}
+.btn.red{color:var(--red);border-color:rgb(180 35 24/.4)}
+.btn svg,.chip svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.chip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:6px;font:500 12px var(--sans);vertical-align:middle}
+.chip svg{width:14px;height:14px}
+.chip.done{background:var(--mark)}.chip.wait{border:1px dashed rgb(22 24 29/.4);color:var(--ink-2)}
+.pills{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pill{height:30px;padding:0 12px;border-radius:999px;border:1px solid rgb(22 24 29/.15);font-size:14px;white-space:nowrap;transition:background-color .15s}
+.pill[aria-checked=true]{background:var(--mark);border-color:transparent}
+.id{display:grid;place-items:center;border-radius:4px;background:var(--secondary);box-shadow:0 0 0 1px var(--line);font-weight:500;flex:none}
+
+/* the proposal page itself */
+.top{position:sticky;top:0;z-index:40;background:rgb(250 248 245/.8);backdrop-filter:blur(16px)}
+.top div{max-width:80rem;margin:auto;padding:0 40px;height:64px;display:flex;align-items:center;gap:28px}
+.top b{font:600 20px var(--serif)}.top a{color:var(--ink-2);text-decoration:none}.top a:hover{color:var(--ink)}
+main{max-width:80rem;margin:auto;padding:40px 40px 96px}
+h1{font:400 48px/1.05 var(--serif);letter-spacing:-.01em;text-wrap:balance}
+.lede{margin-top:12px;max-width:36rem;font-size:18px;color:var(--ink-2);text-wrap:pretty}
+.board{margin-top:96px;display:grid;grid-template-columns:minmax(0,1fr) 19rem;gap:24px 48px;align-items:start;scroll-margin-top:80px}
+.board>header{grid-column:1/-1;max-width:44rem}
+.board h2{font:400 32px/1.1 var(--serif);letter-spacing:-.01em}
+.board h2 i{font-style:normal;color:var(--ink-3)}
+.board header p{margin-top:8px;color:var(--ink-2);text-wrap:pretty}
+.notes{font-size:14px;color:var(--ink-2);display:grid;gap:14px;padding-top:4px}
+.notes b{display:block;color:var(--ink);font-weight:500}
+.stage{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start;min-width:0}
+figure{margin:0}figcaption{margin-top:10px;font-size:13px;color:var(--ink-3)}
+.key{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--ink-2);align-items:center}
+.key span{display:inline-flex;align-items:center;gap:6px}
+.key i{width:22px;height:14px;border-radius:3px;display:inline-block}
+
+/* phone frame */
+.phone{width:375px;height:740px;border-radius:36px;border:1px solid var(--perf);background:var(--desk);overflow:hidden;position:relative;display:flex;flex-direction:column}
+.phone .bar{height:56px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font:600 20px var(--serif)}
+.phone .bar svg{width:20px;height:20px;fill:none;stroke:var(--ink);stroke-width:1.75;stroke-linecap:round}
+.phone .scroll{flex:1;overflow-y:auto;padding:4px 16px 24px;scrollbar-width:none}
+.phone h3{font:400 34px/1.08 var(--serif);letter-spacing:-.01em;text-wrap:balance}
+.phone .foot{flex:none;padding:12px 16px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:rgb(250 248 245/.85);backdrop-filter:blur(16px);border-top:1px solid var(--line)}
+
+/* day strip */
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
+.day{display:grid;justify-items:center;gap:3px;padding:8px 0 7px;border-radius:8px;transition:background-color .15s}
+.day:hover{background:rgb(22 24 29/.05)}
+.day b{font:400 22px/1.15 var(--serif);padding:0 7px;border-radius:3px;font-variant-numeric:tabular-nums}
+.day[aria-pressed=true] b{background:var(--mark)}
+.day[disabled]{cursor:default;background:none}.day[disabled] b,.day[disabled] .caps{color:rgb(22 24 29/.32);text-decoration:line-through;text-decoration-thickness:1px}
+.day .dot{height:10px;display:block}.day .dot svg{width:10px;height:10px;fill:none;stroke:var(--ink);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;display:block}
+
+/* A: one-to-one booker */
+.bk .who{display:flex;gap:12px;align-items:center}
+.times{margin-top:10px}
+.slot{display:flex;width:100%;min-height:48px;align-items:center;justify-content:space-between;gap:12px;padding:0 16px;border-top:1px solid var(--line);font-size:16px;transition:background-color .15s}
+.slot:first-child{border-top:0}.slot:hover{background:var(--muted)}.slot:active{background:var(--accent)}
+.slip{padding:14px 16px 16px;border-top:1px dashed var(--perf);border-bottom:1px dashed var(--perf);margin-bottom:-1px;display:grid;gap:10px}
+.slip:first-child{border-top:0}
+.slip .t{font-size:18px;font-weight:500}
+.empty{margin-top:10px;border:1px dashed var(--perf);border-radius:6px;padding:18px 16px;color:var(--ink-2);font-size:14px}
+.empty button{text-decoration:underline;text-underline-offset:.2em;color:var(--ink)}
+.booked{padding:20px 18px;display:grid;gap:12px}
+.booked h4{font:400 26px/1.1 var(--serif);letter-spacing:-.01em}
+dl.facts{display:grid;gap:8px;font-size:14px;border-top:1px solid var(--line);padding-top:12px}
+dl.facts div{display:grid;grid-template-columns:4.5rem 1fr;gap:8px}dl.facts dt{color:var(--ink-3)}
+.wide{display:grid;grid-template-columns:15rem 1fr 19rem;width:100%}
+.wide>div{padding:28px}.wide>div+div{border-left:1px dashed var(--perf)}
+.wide .days{grid-template-columns:repeat(7,1fr)}
+.wide .list{max-height:330px;overflow:auto;margin:0 -28px}.wide .slot,.wide .slip{padding-left:28px;padding-right:28px}
+
+/* planner grid */
+.plan{display:grid;grid-template-columns:46px repeat(7,minmax(0,1fr));user-select:none}
+.plan .hd{display:grid;justify-items:center;gap:1px;padding-bottom:10px}.plan .hd b{font:400 22px/1 var(--serif)}
+.plan .hours{position:relative}.plan .hours span{position:absolute;right:10px;transform:translateY(-50%);font-size:11px;color:var(--ink-3);white-space:nowrap}
+.col{position:relative;border-left:1px solid rgb(22 24 29/.07);cursor:pointer;touch-action:none;
+ background:linear-gradient(var(--line),var(--line)) 0 0/100% 1px no-repeat,repeating-linear-gradient(to bottom,var(--line) 0 1px,transparent 1px calc(var(--r)*2),rgb(22 24 29/.05) calc(var(--r)*2) calc(var(--r)*2 + 1px),transparent calc(var(--r)*2 + 1px) calc(var(--r)*4))}
+.col.ro{cursor:default}
+.col>*{position:absolute;left:0;right:0;pointer-events:none}
+.wash{background:rgb(22 24 29/var(--a))}
+.me{left:3px!important;right:3px!important;background:var(--mark);border-radius:3px;mix-blend-mode:multiply;font:500 11px/1 var(--sans);padding:5px 5px 0;white-space:nowrap;overflow:hidden;transition:top .15s var(--ease),height .15s var(--ease)}
+.me.pencil{background:rgb(182 234 255/.5);outline:1px dashed rgb(22 24 29/.4);outline-offset:-1px}
+.all{left:1px!important;right:1px!important;border:1.5px solid var(--ink);border-radius:4px}
+.all svg{position:absolute;top:3px;right:3px;width:12px;height:12px;fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.all.fill{background:var(--mark);border:0;left:3px!important;right:3px!important;border-radius:3px}
+.pick{left:1px!important;right:1px!important;border-radius:4px;box-shadow:0 0 0 3px var(--ink)}
+.done{left:3px!important;right:3px!important;border-radius:3px;background:var(--ink);color:#fff;font:500 11px/1.3 var(--sans);padding:5px}
+.busy{background:repeating-linear-gradient(135deg,rgb(22 24 29/.16) 0 1px,transparent 1px 5px)}
+.tip{position:fixed;z-index:60;width:230px;padding:10px 12px;background:#fff;border-radius:10px;box-shadow:var(--pop),0 0 0 1px rgb(22 24 29/.1);font-size:13px;pointer-events:none;display:none;gap:5px}
+.tip div{display:flex;justify-content:space-between;gap:10px}.tip .no{color:var(--ink-3)}
+.planner{display:grid;grid-template-columns:minmax(0,1fr) 20rem;width:100%}
+.planner>div{padding:24px 28px 28px}.planner>div+div{border-left:1px dashed var(--perf)}
+.sec{font:400 24px/1.15 var(--serif);letter-spacing:-.01em}
+.cand{display:block;width:100%;padding:11px 0;border-top:1px solid var(--line)}
+.cand:hover .when{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.2em}
+.cand .when{font-weight:500}.cand .tag{float:right}
+.people{display:grid;gap:8px;font-size:14px}.people div{display:flex;justify-content:space-between;align-items:center}
+.row{display:flex;align-items:center;gap:12px;min-height:44px;width:100%;padding:0 14px;border-top:1px solid var(--line);font-size:15px}
+.row:first-child{border-top:0}
+.row .box{width:16px;height:16px;border-radius:4px;border:1px solid rgb(22 24 29/.42);display:grid;place-items:center;flex:none}
+.row[aria-pressed=true] .box{background:var(--ink);border-color:var(--ink)}
+.row .box svg{width:11px;height:11px;fill:none;stroke:#fff;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;opacity:0}
+.row[aria-pressed=true] .box svg{opacity:1}
+.row .ids{margin-left:auto;display:flex;gap:4px;align-items:center}
+.grp{padding:14px 14px 6px;display:flex;justify-content:space-between;align-items:baseline}
+.grp button{font-size:13px;color:var(--ink-2);text-decoration:underline;text-underline-offset:.2em}
+.hours-form{padding:28px;display:grid;gap:0;width:100%;max-width:42rem}
+.hr{display:grid;grid-template-columns:5.5rem 1fr auto;align-items:center;gap:12px;min-height:52px;border-top:1px solid var(--line);font-size:15px}
+.field{display:inline-flex;align-items:center;height:36px;padding:0 10px;border:1px solid rgb(22 24 29/.42);border-radius:10px;font-size:14px;background:#fff}
+.slotx{display:inline-flex;align-items:center;height:36px;padding:0 12px;border:1px dashed var(--perf);border-radius:10px;font-size:14px;color:var(--ink-3)}
+.link{font-size:13px;color:var(--ink-2);text-decoration:underline;text-underline-offset:.2em}
+.ask{margin-top:96px;max-width:46rem}.ask ol{margin-top:16px;padding-left:1.2em;display:grid;gap:14px;color:var(--ink-2)}.ask li b{color:var(--ink);font-weight:500}
+@media (max-width:1100px){.board{grid-template-columns:1fr}.planner,.wide{grid-template-columns:1fr}.planner>div+div,.wide>div+div{border-left:0;border-top:1px dashed var(--perf)}main,.top div{padding-left:16px;padding-right:16px}h1{font-size:36px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div class="top"><div><b>DapUp</b><a href="#a">A · One-to-one</a><a href="#b">B · Open hours</a><a href="#c">C · Group planner</a><a href="#e">D · Group on a phone</a><a href="#ask">Decisions</a></div></div>
+<main>
+<h1>Scheduling, redrawn for the desk</h1>
+<p class="lede">Four designs to react to before any code is written. They are clickable. Everything uses DapUp's own paper, ink and one highlighter, and the red and green are gone.</p>
+
+<section class="board" id="a">
+  <header><h2><i>A</i> · Book one mentor: pick a day, tap a time</h2>
+  <p>The default whenever it is one student and one mentor. The student sees the mentor's real open times, already in their own time zone, and books in two taps. Nobody marks a grid.</p></header>
+  <div class="stage">
+    <figure><div class="phone bk" id="a1"></div><figcaption>Try it: pick a day, tap a time, book.</figcaption></figure>
+    <figure><div class="phone bk" id="a2"></div><figcaption>After booking: an appointment slip.</figcaption></figure>
+  </div>
+  <div class="notes">
+    <p><b>Both clocks on every row</b>Each time shows the mentor's local time beside it. In the research, none of the big tools do this, and time-zone mix-ups were the most common complaint.</p>
+    <p><b>Days with nothing are crossed out</b>and the page says which day is next, so it never looks broken or empty.</p>
+    <p><b>The chosen time tears off</b>between two dashed lines, the same perforation DapUp uses on request sheets, with the Book button inside it. No pop-up.</p>
+    <p><b>Change or cancel</b>sits on the slip and in the email, with no extra sign-in.</p>
+  </div>
+  <div class="stage" style="grid-column:1/-1"><figure style="width:100%"><div class="sheet lift wide bk" id="a3"></div><figcaption>The same thing on a computer: one sheet, three parts.</figcaption></figure></div>
+</section>
+
+<section class="board" id="b">
+  <header><h2><i>B</i> · Open hours, inside the Google Calendar setup</h2>
+  <p>Design A needs to know when a mentor can be booked. Open hours live in the same place the mentor connects Google Calendar, so it is one setup, not two. Each day has one Modify button.</p></header>
+  <div class="stage"><div class="sheet hours-form" id="b1"></div></div>
+  <div class="notes">
+    <p><b>One setup</b>Connecting Google Calendar and setting hours sit on one sheet, split by a dashed line.</p>
+    <p><b>Modify does everything for a day</b>change the hours, add a second window, copy to the other weekdays, or make the day not bookable. Wednesday is shown open.</p>
+    <p><b>A day off is an empty slot</b>drawn dashed, like every other empty slot in DapUp.</p>
+    <p><b>Notice</b>stops a student booking a meeting ten minutes from now. Four hours is Google's default.</p>
+  </div>
+</section>
+
+<section class="board" id="c">
+  <header><h2><i>C</i> · Group meetings: one planner page</h2>
+  <p>For Premier Fellowship, where a student and several mentors must line up. One sheet instead of two grids: white is when the others are free, grey is when they are not (darker when nobody is), the blue highlighter is you, and an ink outline is a time that works for everyone. Click the planner to mark an hour, and hover to see who is free.</p></header>
+  <div class="stage" style="grid-column:1/-1"><div class="sheet lift planner" id="c1"></div></div>
+  <div class="notes" style="grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:14px 40px">
+    <p><b>No red, no green</b>DapUp's own rule keeps red for errors only. White paper means the others are free and grey means they are not, so you aim your blue at the white. Each state also has a mark or a label, so it works for colour-blind people.</p>
+    <p><b>Pencilled in, then inked</b>Times filled in from Google Calendar are dashed until you save, so it is clear nothing was shared yet.</p>
+    <p><b>Best times say why</b>The list shows the time for each person and warns when it is early or late for someone. Recommended is the soonest time that is daytime for everyone.</p>
+    <p><b>Nothing to line up</b>One grid, so the two halves can never drift apart again.</p>
+  </div>
+</section>
+
+<section class="board" id="e">
+  <header><h2><i>D</i> · Group meetings on a phone: the same shape as A</h2>
+  <p>Pick a day, tap times. The times that already work are at the top. Below, tap the half hours you are free: white rows are when the others are free, grey rows are when they are not.</p></header>
+  <div class="stage"><figure><div class="phone" id="e1"></div><figcaption>Try it: change day, tick times, watch the top list update.</figcaption></figure></div>
+  <div class="notes">
+    <p><b>The answer first</b>A mentor who only wants to book never has to scroll the list.</p>
+    <p><b>Same colours as the planner</b>White, grey and your blue mean the same thing on a phone and on a computer.</p>
+    <p><b>A tick under a day</b>means that day has a time for everyone.</p>
+    <p><b>"Free all afternoon"</b>marks a whole block in one tap, which replaces dragging.</p>
+  </div>
+</section>
+
+<section class="ask" id="ask">
+  <h2 class="sec" style="font-size:32px">Decided so far, and two still open</h2>
+  <ol>
+    <li><b>Decided.</b> A for one-to-one. B revised: inside the Google Calendar setup, with Modify per day. C for groups on a computer, in white, grey and blue. Phones always use the A shape.</li>
+    <li><b>Open: instant or approved.</b> Design A books the moment the student taps Book, like Calendly. The other way is the mentor approving each one.</li>
+    <li><b>Open: weekly check-in with only one mentor.</b> Should the student pick a time straight away (design A), or should the mentor still book it? The privacy page currently says a mentor always confirms.</li>
+  </ol>
+</section>
+</main>
+<div class="tip" id="tip"></div>
+
+<script>
+const $=(h)=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild};
+const TICK='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5.5"/></svg>';
+const WAIT='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="3 3.2"/></svg>';
+const CHECK='<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></svg>';
+const ARROW='<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+const MENU='<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+const DAYS=[['Sun',6],['Mon',7],['Tue',8],['Wed',9],['Thu',10],['Fri',11],['Sat',12]];
+const FULL={Sun:'Sunday',Mon:'Monday',Tue:'Tuesday',Wed:'Wednesday',Thu:'Thursday',Fri:'Friday',Sat:'Saturday'};
+const fmt=(m)=>{m=((m%1440)+1440)%1440;const h=Math.floor(m/60),mm=m%60;return `${h%12||12}${mm?':'+String(mm).padStart(2,'0'):':00'} ${h<12?'AM':'PM'}`};
+const short=(a,b)=>{const f=(m,ap)=>{const h=Math.floor(m/60),mm=m%60;return `${h%12||12}${mm?':'+String(mm).padStart(2,'0'):''}${ap?(h<12?' AM':' PM'):''}`};return `${f(a,(a<720)!==(b<720))} – ${f(b,true)}`};
+// A time for someone `off` hours away: text plus the weekday it falls on.
+const there=(d,m,off)=>{const t=m+off*60,s=Math.floor(t/1440);return {text:fmt(t),dow:DAYS[(((d+s)%7)+7)%7][0],hour:(((t%1440)+1440)%1440)/60}};
+const dayStrip=(sel,dis,dots)=>`<div class="days">${DAYS.map(([w,n],i)=>`<button class="day" data-day="${i}" aria-pressed="${i===sel}" ${dis(i)?'disabled':''} aria-label="${FULL[w]} ${n} December"><span class="caps">${w}</span><b>${n}</b>${dots?`<span class="dot">${dots(i)?CHECK:''}</span>`:''}</button>`).join('')}</div>`;
+
+/* ---------- A: one-to-one ---------- */
+const OPEN={2:[[780,870],[900,1020]],3:[[780,1020]],4:[[810,960]],5:[[780,900],[960,1020]],6:[[780,1020]]}; // student's (Auckland) minutes
+const slots=(d,len)=>{const out=[];for(const [a,b] of OPEN[d]||[])for(let s=a;s+len<=b;s+=30)out.push(s);return out};
+function booker(root,st,wide){
+  const draw=()=>{
+    const list=slots(st.day,st.len),[w,n]=DAYS[st.day];
+    const jae=(s)=>there(st.day,s,-21);
+    const info=`<div class="who"><span class="id" style="width:${wide?80:56}px;height:${wide?80:56}px;font-size:${wide?20:16}px">JP</span>${wide?'':`<div><div style="font:600 20px/1.2 var(--serif)">Jae Park</div><div class="meta">Computer Science · Stanford</div></div>`}</div>
+      ${wide?`<div style="font:600 20px/1.2 var(--serif);margin-top:14px">Jae Park</div><div class="meta">Computer Science · Stanford</div>`:''}
+      <div class="pills" role="radiogroup" aria-label="Length" style="margin-top:${wide?20:14}px">${[15,30,45,60].map(l=>`<button class="pill" role="radio" data-len="${l}" aria-checked="${l===st.len}">${l} min</button>`).join('')}</div>
+      <p class="meta" style="margin-top:12px">Times are in your time zone, Auckland. <span class="link">Change</span></p>`;
+    const body=st.booked!=null?`<div class="${wide?'':'sheet '}booked"><span><span class="chip done">${TICK}Booked</span></span>
+        <h4>${FULL[w]} ${n} December</h4><div class="num" style="font-size:18px;font-weight:500;margin-top:-6px">${short(st.booked,st.booked+st.len)}</div>
+        <dl class="facts"><div><dt>You</dt><dd class="num">${fmt(st.booked)} ${w}, Auckland</dd></div><div><dt>Jae</dt><dd class="num">${jae(st.booked).text} ${jae(st.booked).dow}, Los Angeles</dd></div><div><dt>Calendar</dt><dd>On both Google Calendars, with a video link</dd></div></dl>
+        <hr class="perf"><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn out" data-reset>Change the time</button><button class="btn out red" data-reset>Cancel meeting</button></div></div>`
+      :list.length?`<div class="${wide?'list':'sheet times'}">${list.map(s=>s===st.pick?`<div class="slip"><div class="t num"><mark>${short(s,s+st.len)}</mark></div><div class="meta num">${jae(s).text} ${FULL[jae(s).dow]} for Jae in Los Angeles</div><div style="display:flex;gap:8px;align-items:center"><button class="btn" data-book>Book ${fmt(s)}${ARROW}</button><span class="link">Add a note</span></div></div>`
+        :`<button class="slot" data-slot="${s}"><span class="num">${fmt(s)}</span><span class="meta num">${jae(s).text} ${jae(s).dow} for Jae</span></button>`).join('')}</div>`
+      :`<div class="empty">Jae has no open times on ${FULL[w]} ${n}. The next open day is <button data-day="2">Tuesday 8</button>.</div>`;
+    const strip=dayStrip(st.day,i=>!slots(i,st.len).length&&i!==st.day);
+    root.innerHTML=wide?`<div>${info}</div><div><div class="sec" style="margin-bottom:16px">Pick a day</div>${strip}<p class="meta" style="margin-top:16px">Sunday and Monday are crossed out because Jae has no open hours then.</p></div><div><div class="sec" style="margin-bottom:12px">${st.booked!=null?'Done':`${FULL[w]} ${n}`}</div>${body}</div>`
+      :`<div class="bar">DapUp${MENU}</div><div class="scroll">${st.booked!=null?`<h3>You're meeting Jae</h3><div style="height:16px"></div>${body}`:`<h3>Book a time with Jae</h3><div style="height:16px"></div>${info}<div style="height:18px"></div>${strip}${body}`}</div>`;
+  };
+  root.onclick=(e)=>{const t=e.target.closest('button');if(!t)return;
+    if(t.dataset.day){st.day=+t.dataset.day;st.pick=null}else if(t.dataset.len){st.len=+t.dataset.len;st.pick=null}
+    else if(t.dataset.slot)st.pick=+t.dataset.slot;else if('book' in t.dataset)st.booked=st.pick;else if('reset' in t.dataset){st.booked=null;st.pick=null}
+    draw()};
+  draw();
+}
+booker(document.getElementById('a1'),{day:2,len:30,pick:null,booked:null});
+booker(document.getElementById('a2'),{day:4,len:30,pick:840,booked:840});
+booker(document.getElementById('a3'),{day:3,len:30,pick:870,booked:null},true);
+
+/* ---------- B: open hours ---------- */
+document.getElementById('b1').innerHTML=`<div class="sec">Google Calendar and open hours</div>
+<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0 18px"><span><span class="chip done">${TICK}Connected</span> <span class="meta" style="font-size:14px">&nbsp;jae@example.com · busy times are taken out automatically</span></span><button class="btn out">Disconnect</button></div>
+<hr class="perf"><div style="font:600 20px/1.2 var(--serif);margin:20px 0 4px">When students can book you</div><p class="meta" style="font-size:14px;margin-bottom:12px">Without Google Calendar connected, students can't book you directly.</p>
+${['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'].map((d,i)=>i===2?`<div style="border-top:1px solid var(--line);padding:14px 0 16px;display:grid;gap:12px"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:500">${d}</span><button class="btn out" style="height:32px">Done</button></div>
+ <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="field num">7:00 AM</span> to <span class="field num">8:30 AM</span><span class="link">Remove</span></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="field num">4:00 PM</span> to <span class="field num">8:00 PM</span><span class="link">Remove</span></div>
+ <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn out" style="height:32px">Add a window</button><button class="btn out" style="height:32px">Copy to weekdays</button><button class="btn out" style="height:32px">Make not bookable</button></div></div>`
+ :`<div class="hr"><span style="font-weight:500">${d}</span><span class="num">${i<5?'4:00 PM to 8:00 PM':'<span class="slotx">Not bookable</span>'}</span><button class="btn out" style="height:32px">Modify</button></div>`).join('')}
+<div class="hr"><span style="font-weight:500">Time zone</span><span><span class="field">Los Angeles (Pacific Time)</span></span><span></span></div>
+<div class="hr"><span style="font-weight:500">Notice</span><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">At least <span class="field num">4 hours</span> ahead, up to <span class="field num">2 weeks</span> out</span><span></span></div>
+<div style="margin-top:20px"><button class="btn">Save open hours</button></div>`;
+
+/* ---------- C, D, E: the group ---------- */
+const CELLS=60,C0=420,LEN=4; // 7:00 to 22:00 in 15-minute cells, a 60-minute meeting
+const cells=(spec)=>{const s=new Set();for(const d in spec)for(const [a,b] of spec[d])for(let c=(a*60-C0)/15;c<(b*60-C0)/15;c++)s.add(d+'-'+c);return s};
+const OTHERS=[{name:'Kim Ito',id:'KI',off:16,city:'Singapore',free:cells({1:[[15,18]],2:[[15,18]],3:[[16,18]],4:[[15,17.5]]})},
+              {name:'bruce wayne',id:'BW',off:21,city:'Auckland',free:cells({0:[[13,19]],1:[[13,17]],2:[[14,19]],3:[[13,16.5]],4:[[14,17]],5:[[13,19]]})}];
+const BUSY=cells({2:[[17,17.75]]});
+const G={mine:cells({1:[[8,10],[15,19]],2:[[16,20]],3:[[8,12]],4:[[15,19]],5:[[9,12]],6:[[9,13]]}),saved:false,pick:null,done:null,day:1};
+const k=(d,c)=>d+'-'+c, min=(c)=>C0+c*15;
+const count=(d,c)=>OTHERS.filter(o=>o.free.has(k(d,c))).length;
+const every=(d,c)=>G.mine.has(k(d,c))&&count(d,c)===OTHERS.length&&!BUSY.has(k(d,c));
+const runs=(d,f)=>{const out=[];let a=null;for(let c=0;c<=CELLS;c++){const on=c<CELLS&&f(d,c);if(on&&a===null)a=c;if(!on&&a!==null){out.push([a,c]);a=null}}return out};
+function candidates(){const out=[];for(let d=0;d<7;d++)for(const [a,b] of runs(d,every))for(let c=a;c+LEN<=b;c+=4-(a%4||4)%4||4){
+    const who=OTHERS.map(o=>({...o,...there(d,min(c),o.off)}));const odd=who.find(w=>w.hour<8||w.hour>=21);
+    out.push({d,c,who,odd})}
+  return out.sort((x,y)=>(!!x.odd-!!y.odd)||(x.d-y.d)||(x.c-y.c))}
+const block=(cls,a,b,r,inner='',style='')=>`<div class="${cls}" style="top:${a*r}px;height:${(b-a)*r}px;${style}">${inner}</div>`;
+function grid(mode,r){
+  const col=(d)=>{let h='';
+    if(mode!=='mine')for(let n=0;n<OTHERS.length;n++)for(const [a,b] of runs(d,(d,c)=>count(d,c)===n&&!BUSY.has(k(d,c))))h+=block('wash',a,b,r,'',`--a:${.07+.09*(OTHERS.length-1-n)}`);
+    for(const [a,b] of runs(d,(d,c)=>BUSY.has(k(d,c))))h+=block('busy',a,b,r);
+    if(mode!=='all')for(const [a,b] of runs(d,(d,c)=>G.mine.has(k(d,c))))h+=block('me num'+(G.saved?'':' pencil'),a,b,r,(b-a)*r>=22?short(min(a),min(b)):'');
+    for(const [a,b] of runs(d,every))if(b-a>=LEN&&mode!=='mine')h+=block(mode==='all'?'all fill':'all',a,b,r,TICK);
+    if(mode==='merged'&&G.pick&&G.pick.d===d&&!G.done)h+=block('pick',G.pick.c,G.pick.c+LEN,r);
+    if(mode==='merged'&&G.done&&G.done.d===d)h+=block('done num',G.done.c,G.done.c+LEN,r,'Booked<br>'+short(min(G.done.c),min(G.done.c+LEN)));
+    return `<div class="col${mode==='merged'?'':' ro'}" data-d="${d}" style="height:${CELLS*r}px;--r:${r}px">${h}</div>`};
+  return `<div class="plan"><div></div>${DAYS.map(([w,n])=>`<div class="hd"><span class="caps">${w}</span><b>${n}</b></div>`).join('')}
+    <div class="hours" style="height:${CELLS*r}px">${Array.from({length:15},(_,i)=>`<span class="num" style="top:${i*4*r}px">${fmt(C0+i*60).replace(':00','')}</span>`).join('')}</div>${DAYS.map((_,d)=>col(d)).join('')}</div>`}
+const candRow=(x,i)=>`<button class="cand" data-cand="${x.d}-${x.c}"><span class="when num">${G.pick&&G.pick.d===x.d&&G.pick.c===x.c?`<mark>${DAYS[x.d][0]} ${DAYS[x.d][1]} · ${short(min(x.c),min(x.c+LEN))}</mark>`:`${DAYS[x.d][0]} ${DAYS[x.d][1]} · ${short(min(x.c),min(x.c+LEN))}`}</span>${i===0&&!x.odd?'<span class="caps tag"><mark>Recommended</mark></span>':''}
+  <span class="meta num" style="display:block;margin-top:2px">${x.who.map(w=>`${w.text.replace(':00','')} ${w.dow} for ${w.name.split(' ')[0]}`).join(' · ')}</span>${x.odd?`<span class="meta" style="display:block;color:var(--ink)">Early for ${x.odd.name.split(' ')[0]}: ${x.odd.text} in ${x.odd.city}</span>`:i===0?'<span class="meta" style="display:block">Soonest time that is daytime for everyone</span>':''}</button>`;
+const side=(max)=>{const all=candidates(),pick=G.pick||all[0];
+  if(G.done){const x=all.find(y=>y.d===G.done.d&&y.c===G.done.c)||{who:[]};return `<span><span class="chip done">${TICK}Booked</span></span><div class="sec" style="margin-top:12px">${FULL[DAYS[G.done.d][0]]} ${DAYS[G.done.d][1]} December</div><div class="num" style="font-size:18px;font-weight:500">${short(min(G.done.c),min(G.done.c+LEN))}</div>
+    <dl class="facts" style="margin-top:14px"><div><dt>You</dt><dd class="num">${fmt(min(G.done.c))} ${DAYS[G.done.d][0]}, Los Angeles</dd></div>${x.who.map(w=>`<div><dt>${w.name.split(' ')[0]}</dt><dd class="num">${w.text} ${w.dow}, ${w.city}</dd></div>`).join('')}<div><dt>Calendar</dt><dd>Invites sent to all three</dd></div></dl><hr class="perf" style="margin:16px 0"><button class="btn out" data-undo>Change the time</button>`}
+  return `<div class="sec">Works for everyone</div>${all.length?`<div style="margin-top:10px">${all.slice(0,max).map(candRow).join('')}</div>${all.length>max?`<p class="meta" style="padding:8px 0 0;border-top:1px solid var(--line)">and ${all.length-max} more</p>`:''}
+    <button class="btn lg" data-bookg style="margin-top:16px;width:100%">Book ${DAYS[pick.d][0]} ${fmt(min(pick.c))}${ARROW}</button>`:`<div class="empty">No hour works for everyone yet. Mark more of your times, or wait for the others.</div>`}`};
+const people=()=>`<div class="people"><div><span>Sunny Le <span class="meta">you</span></span><span class="chip ${G.saved?'done':'wait'}">${G.saved?TICK+'Marked':WAIT+'Not saved'}</span></div>${OTHERS.map(o=>`<div><span>${o.name} <span class="meta">${o.city}</span></span><span class="chip done">${TICK}Marked</span></div>`).join('')}</div>`;
+
+const c1=document.getElementById('c1'),tip=document.getElementById('tip');
+function drawC(){c1.innerHTML=`<div><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:18px"><p class="meta" style="font-size:14px">Times are in your time zone, Los Angeles.</p><div class="pills"><span class="meta" style="font-size:14px">Length</span>${[15,30,45,60].map(l=>`<span class="pill" aria-checked="${l===60}" style="display:inline-flex;align-items:center">${l} min</span>`).join('')}</div></div>
+  ${grid('merged',9)}
+  <div style="display:flex;gap:10px 18px;flex-wrap:wrap;align-items:center;margin-top:20px"><button class="btn" data-save>${G.saved?'Saved':'Save my times'}</button><button class="btn out" data-clear>Clear all</button>
+  <div class="key" style="margin-left:auto"><span><i style="background:rgb(22 24 29/.16)"></i>Nobody else free</span><span><i style="background:rgb(22 24 29/.07)"></i>Some free</span><span><i style="background:#fff;box-shadow:0 0 0 1px var(--line)"></i>Others all free</span><span><i style="background:var(--mark)"></i>You</span><span><i style="border:1.5px solid var(--ink)"></i>Everyone</span><span><i class="busy" style="box-shadow:0 0 0 1px var(--line)"></i>Booked</span></div></div></div>
+  <div>${side(4)}<hr class="perf" style="margin:22px 0 18px">${G.done?'':people()}</div>`;
+  drawE()}
+const cellAt=(col,e)=>Math.max(0,Math.min(CELLS-1,Math.floor((e.clientY-col.getBoundingClientRect().top)/9)));
+let paint=null;
+const apply=(d,c,on,n)=>{for(let i=0;i<n&&c+i<CELLS;i++)if(!BUSY.has(k(d,c+i)))on?G.mine.add(k(d,c+i)):G.mine.delete(k(d,c+i))};
+c1.addEventListener('pointerdown',e=>{const col=e.target.closest('.col');if(!col||G.done)return;e.preventDefault();const d=+col.dataset.d,c=cellAt(col,e);paint=!G.mine.has(k(d,c));apply(d,c,paint,LEN);G.saved=false;G.pick=null;tip.style.display='none';drawC()});
+c1.addEventListener('pointermove',e=>{const col=e.target.closest('.col');if(!col){tip.style.display='none';return}const d=+col.dataset.d,c=cellAt(col,e);
+  if(paint!==null&&e.buttons){apply(d,c,paint,1);drawC();return}
+  tip.innerHTML=`<b class="num" style="font-weight:500">${DAYS[d][0]} ${DAYS[d][1]} · ${fmt(min(c))}</b><div><span>You</span><span class="${G.mine.has(k(d,c))?'':'no'}">${G.mine.has(k(d,c))?'free':'not marked'}</span></div>${OTHERS.map(o=>`<div><span>${o.name}</span><span class="num ${o.free.has(k(d,c))?'':'no'}">${o.free.has(k(d,c))?'free · ':'not free · '}${there(d,min(c),o.off).text} ${there(d,min(c),o.off).dow}</span></div>`).join('')}${BUSY.has(k(d,c))?'<div class="no">Kim already has a DapUp meeting then</div>':''}`;
+  tip.style.display='grid';tip.style.left=Math.min(e.clientX+16,innerWidth-250)+'px';tip.style.top=(e.clientY+16)+'px'});
+c1.addEventListener('pointerleave',()=>tip.style.display='none');
+addEventListener('pointerup',()=>paint=null);
+function act(e){const t=e.target.closest('button');if(!t)return false;
+  if(t.dataset.cand){const [d,c]=t.dataset.cand.split('-').map(Number);G.pick={d,c}}
+  else if('bookg' in t.dataset){G.done=G.pick||candidates()[0];G.saved=true}
+  else if('undo' in t.dataset){G.done=null;G.pick=null}
+  else if('save' in t.dataset)G.saved=true;else if('clear' in t.dataset){G.mine.clear();G.saved=false;G.pick=null}
+  else return false;drawC();return true}
+c1.addEventListener('click',act);
+
+
+const e1=document.getElementById('e1');
+function drawE(){const sc=e1.querySelector('.scroll'),y=sc?sc.scrollTop:0,d=G.day,[w,n]=DAYS[d];
+  const row=(c)=>{const on=G.mine.has(k(d,c))&&G.mine.has(k(d,c+1)),busy=BUSY.has(k(d,c))||BUSY.has(k(d,c+1));
+    return busy?`<div class="row" style="color:var(--ink-3)"><span class="box" style="border-style:dashed"></span><span class="num" style="text-decoration:line-through">${fmt(min(c))}</span><span class="ids meta">Kim is booked</span></div>`
+    :(()=>{const f=OTHERS.filter(o=>o.free.has(k(d,c))&&o.free.has(k(d,c+1))),miss=OTHERS.length-f.length;
+      return `<button class="row" data-half="${c}" aria-pressed="${on}" style="justify-content:space-between;background:${miss?`rgb(22 24 29/${.07+.09*(miss-1)})`:'#fff'}"><span class="num">${on?`<mark>${fmt(min(c))}</mark>`:fmt(min(c))}</span><span class="meta" style="color:var(--ink-2)">${miss===0?'Others all free':f.length?f.map(o=>o.name.split(' ')[0]).join(', ')+' free':'Nobody else free'}</span></button>`})()};
+  const part=(name,a,b)=>`<div class="grp"><span class="caps">${name}</span><button data-all="${a}-${b}">Free all ${name.toLowerCase()}</button></div>${Array.from({length:(b-a)/2},(_,i)=>row(a+i*2)).join('')}`;
+  const hrs=G.mine.size/4;
+  e1.innerHTML=`<div class="bar">DapUp${MENU}</div><div class="scroll">
+    <h3>bruce wayne and mentors</h3><p style="margin-top:8px;font-size:15px;color:var(--ink-2)"><span class="chip ${G.done?'done':'wait'}">${G.done?TICK+'Booked':WAIT+'Finding a time'}</span> &nbsp;60 minutes</p>
+    <div class="sheet" style="margin-top:16px;padding:16px 16px 18px">${side(2)}</div>
+    ${G.done?'':`<div class="sec" style="margin:26px 0 4px;font-size:22px">Your times</div><p class="meta" style="margin-bottom:8px">Shown in Los Angeles time. Tap the times you're free.</p>
+    ${dayStrip(d,()=>false,i=>runs(i,every).some(([a,b])=>b-a>=LEN))}
+    <div class="sheet" style="margin-top:8px">${part('Morning',4,20)}${part('Afternoon',20,40)}${part('Evening',40,56)}</div>`}</div>
+    ${G.done?'':`<div class="foot"><span class="meta num">${hrs%1?hrs.toFixed(2).replace(/0$/,''):hrs} hours marked this week</span><button class="btn" data-save>${G.saved?'Saved':'Save my times'}</button></div>`}`;
+  e1.querySelector('.scroll').scrollTop=y}
+e1.addEventListener('click',e=>{if(act(e))return;const t=e.target.closest('button');if(!t)return;
+  if(t.dataset.day)G.day=+t.dataset.day;
+  else if(t.dataset.half){const c=+t.dataset.half;apply(G.day,c,t.getAttribute('aria-pressed')!=='true',2);G.saved=false;G.pick=null}
+  else if(t.dataset.all){const [a,b]=t.dataset.all.split('-').map(Number);apply(G.day,a,true,b-a);G.saved=false;G.pick=null}
+  drawC()});
+drawC();
+</script>
+</body>
+</html>

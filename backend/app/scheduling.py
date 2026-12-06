@@ -319,11 +319,16 @@ def after_triage(sessions: sessionmaker[Session], check_in_id, calendar: Calenda
         s.add(booking)
         s.flush()
         s.add_all(BookingPerson(booking_id=booking.id, user_id=m, role="mentor") for m in team)
-        s.add(BookingPerson(booking_id=booking.id, user_id=student, role="student"))
-
         collecting = booking.status == "collecting"
+        # Times the student gave with the check-in are already their answer.
+        given = [t for t in check_in.free_slots or [] if booking.window_start <= t < booking.window_end] if collecting else []
+        s.add(BookingPerson(booking_id=booking.id, user_id=student, role="student", slots=given or None,
+                            filled_at=now if given else None, timezone=check_in.free_timezone if given else None))
+
+        if given:
+            summary.append(("Free to meet", f"{who[student]} marked {len(given) * 15 / 60:g} hours. They are already on the grid."))
         emails += [summary_email(inbox[m], who[student], booking, summary, collecting) for m in team]
-        if collecting:
+        if collecting and not given:
             emails.append(_email(inbox[student], who[student], "When are you free to meet your mentors?",
                                  [f"Your mentors want a {booking.minutes}-minute meeting this week.", MARK],
                                  "Mark your times", booking.id))

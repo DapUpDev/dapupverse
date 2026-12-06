@@ -11,6 +11,10 @@ import { ApiError, apiBaseUrl, apiFetch } from "@/lib/api/client";
 import { useAuthIdentity } from "@/lib/auth/use-auth-identity";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import {
+  FreeTimesPicker,
+  toCells,
+} from "@/components/check-ins/free-times-picker";
 
 /**
  * The weekly check-in, reached from the weekly email. It talks to the API
@@ -165,7 +169,8 @@ function Answered({ checkIn }: { checkIn: CheckIn }) {
           Thanks, it&rsquo;s with your mentor
         </h2>
         <p className="text-muted-foreground">
-          If you need a meeting this week, you&rsquo;ll hear about it soon.
+          If you need a meeting this week, you&rsquo;ll hear about it soon. Any
+          times you marked are already with your mentors.
         </p>
       </div>
       <dl className="flex flex-col gap-4">
@@ -190,6 +195,7 @@ function AnswerForm({
   const [progress, setProgress] = useState("");
   const [blockers, setBlockers] = useState("");
   const [confidence, setConfidence] = useState<number | null>(null);
+  const [freeTimes, setFreeTimes] = useState<Set<number>>(new Set());
   const [errors, setErrors] = useState<{
     progress?: string;
     confidence?: string;
@@ -217,6 +223,8 @@ function AnswerForm({
               progress: progress.trim(),
               blockers: blockers.trim(),
               confidence,
+              freeSlots: toCells(freeTimes),
+              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             },
           },
         ),
@@ -317,6 +325,11 @@ function AnswerForm({
         </div>
         <FieldError id="checkin-confidence-error" message={errors.confidence} />
       </fieldset>
+
+      <div className="flex flex-col gap-2">
+        <p className="text-sm font-medium">When could you meet this week?</p>
+        <FreeTimesPicker value={freeTimes} onChange={setFreeTimes} />
+      </div>
 
       <FieldError id="checkin-form-error" message={errors.form} />
       <div>
