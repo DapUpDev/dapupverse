@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ButtonLink } from "@/components/ui/button-link";
 import { StateChip } from "@/components/connections/mentor-requests-inbox";
 import { AvailabilityGrid } from "@/components/meetings/availability-grid";
+import { OfferedTimes } from "@/components/meetings/offered-times";
 import {
   formatWhen,
   STATUS,
@@ -78,6 +79,9 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
 
       {meeting.status === "collecting" && !closed ? (
         <AvailabilityGrid meeting={meeting} onChanged={setMeeting} />
+      ) : null}
+      {meeting.status === "proposed" ? (
+        <OfferedTimes meeting={meeting} onChanged={setMeeting} />
       ) : null}
       {closed ? (
         <p className="sheet max-w-2xl p-5 text-muted-foreground">

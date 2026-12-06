@@ -264,7 +264,7 @@ def triage_summary(session: Session, check_in: CheckIn, decision: TriageDecision
 
 
 def summary_email(to: str | None, student: str, booking: Booking, rows: list[tuple[str, str | list[str]]],
-                  collecting: bool) -> Email | None:
+                  collecting: bool, pair: bool = False) -> Email | None:
     """"Summary of <student>": the mentor's view of one weekly check-in."""
     if not to:
         return None
@@ -275,7 +275,9 @@ def summary_email(to: str | None, student: str, booking: Booking, rows: list[tup
     else:
         highlight, subject_tail = (f"{booking.minutes}-minute meeting suggested",
                                    f"{booking.minutes}-minute meeting, mark your times")
-    notes = [MARK, "Once everyone has, any mentor can book a time that works for all."] if collecting else []
+    after = (f"Then offer {student} up to three times. They pick one and it's booked." if pair
+             else "Once everyone has, any mentor can book a time that works for all.")
+    notes = [MARK, after] if collecting else []
     text, body = render_summary(
         eyebrow="Weekly check-in", heading=f"Summary of {student}", highlight=highlight, rows=rows, notes=notes,
         button_text="Mark your times" if collecting else "Open in DapUp",
@@ -327,7 +329,7 @@ def after_triage(sessions: sessionmaker[Session], check_in_id, calendar: Calenda
 
         if given:
             summary.append(("Free to meet", f"{who[student]} marked {len(given) * 15 / 60:g} hours. They are already on the grid."))
-        emails += [summary_email(inbox[m], who[student], booking, summary, collecting) for m in team]
+        emails += [summary_email(inbox[m], who[student], booking, summary, collecting, pair=len(team) == 1) for m in team]
         if collecting and not given:
             emails.append(_email(inbox[student], who[student], "When are you free to meet your mentors?",
                                  [f"Your mentors want a {booking.minutes}-minute meeting this week.", MARK],
@@ -424,6 +426,7 @@ class MeetingOut(_Camel):
     my_role: str | None
     my_filled_in: bool | None
     people: list[PersonOut]
+    offered: list[datetime] = []
 
 
 class CellOut(_Camel):
@@ -454,6 +457,10 @@ class BookIn(_Camel):
     starts_at: datetime
 
 
+class OfferIn(_Camel):
+    times: list[datetime] = Field(min_length=1, max_length=3)
+
+
 class LengthIn(_Camel):
     minutes: int
 
@@ -468,7 +475,7 @@ def _out(session: Session, booking: Booking, user: Principal) -> MeetingOut:
         minutes=booking.minutes, starts_at=booking.starts_at, window_start=booking.window_start,
         window_end=booking.window_end, reason=booking.reason, agenda=booking.agenda,
         requested_by=booking.requested_by, my_role=mine.role if mine else None,
-        my_filled_in=(mine.slots is not None) if mine else None,
+        my_filled_in=(mine.slots is not None) if mine else None, offered=booking.offered or [],
         people=[PersonOut(id=p.user_id, name=who.get(p.user_id, "Someone"), role=p.role,
                           filled_in=p.slots is not None, calendar_connected=p.user_id in linked,
                           me=p.user_id == user.user_id, timezone=p.timezone) for p in people],
@@ -638,6 +645,78 @@ def save_availability(booking_id: str, body: AvailabilityIn, user: Me, session: 
         _send_all(background, mailer, [_email(inbox[m], who[m], f"Ready to book: {booking.title}", lines,
                                               "Pick a time", booking.id) for m in mentors])
     return _availability(session, booking, user, _zone(timezone), None)
+
+
+# ---- one mentor, one student: the mentor offers times, the student picks one ----
+
+@router.post("/meetings/{booking_id}/offer", response_model=MeetingOut, response_model_by_alias=True)
+def offer_times(booking_id: str, body: OfferIn, user: Me, session: Db, mailer: Mail,
+                background: BackgroundTasks) -> MeetingOut:
+    booking = _load(session, booking_id, user)
+    people = _people(session, booking)
+    me = next((p for p in people if p.user_id == user.user_id), None)
+    if me is None or me.role != "mentor":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a mentor in this meeting can offer times.")
+    if booking.status not in ("collecting", "proposed"):
+        raise _conflict("not_open", "This meeting is already booked or closed.")
+    if len(people) != 2:
+        raise _conflict("group", "With more than two people, book a time that works for everyone instead.")
+    times, now = sorted({t.astimezone(UTC) for t in _utc(body.times)}), datetime.now(UTC)
+    if any(t < now or t < booking.window_start or t >= booking.window_end or t.minute % 15 or t.second or t.microsecond
+           for t in times):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Offer times in the week shown, on the quarter hour.")
+    booking.offered, booking.status = times, "proposed"
+    student = next(p.user_id for p in people if p.user_id != user.user_id)
+    who, inbox, tz = names(session, [student, user.user_id]), invite_emails(session, [student]), program_zone(session)
+    _send_all(background, mailer, [_email(
+        inbox.get(student), who[student], f"Pick a time to meet {who[user.user_id]}",
+        [f"{who[user.user_id]} can meet for {booking.minutes} minutes at: " + "; ".join(when(t, tz) for t in times) + ".",
+         "Pick the one that suits you. You'll see them in your own time zone."],
+        "Pick a time", booking.id)])
+    return _out(session, booking, user)
+
+
+@router.post("/meetings/{booking_id}/accept", response_model=MeetingOut, response_model_by_alias=True)
+def accept_time(booking_id: str, body: BookIn, user: Me, session: Db, calendar: Cal, mailer: Mail,
+                background: BackgroundTasks) -> MeetingOut:
+    booking = _load(session, booking_id, user)
+    me = session.get(BookingPerson, (booking.id, user.user_id))
+    if me is None or me.role != "student":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the student picks from the offered times.")
+    start = body.starts_at.astimezone(UTC)
+    if booking.status != "proposed" or start not in (booking.offered or []) or start < datetime.now(UTC):
+        raise _conflict("not_offered", "That time isn't on offer any more. Refresh to see the current times.")
+    try:
+        emails = book(session, booking, start, user.user_id, calendar)
+    except CalendarError as exc:
+        log.warning("booking %s: calendar event failed: %s", booking.id, exc)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY,
+                            "Google Calendar didn't accept the event. Try again in a minute.") from None
+    session.flush()
+    _send_all(background, mailer, emails)
+    return _out(session, booking, user)
+
+
+@router.post("/meetings/{booking_id}/reopen", response_model=MeetingOut, response_model_by_alias=True)
+def reopen(booking_id: str, user: Me, session: Db, mailer: Mail, background: BackgroundTasks) -> MeetingOut:
+    """Back to the planner: the student can't make the offered times, or the
+    mentor wants to offer different ones."""
+    booking = _load(session, booking_id, user)
+    me = session.get(BookingPerson, (booking.id, user.user_id))
+    if me is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Meeting not found.")
+    if booking.status != "proposed":
+        raise _conflict("not_offered", "There are no offered times to withdraw.")
+    booking.offered, booking.status = None, "collecting"
+    if me.role == "student":
+        mentors = [p.user_id for p in _people(session, booking) if p.role == "mentor"]
+        who, inbox = names(session, [*mentors, user.user_id]), invite_emails(session, mentors)
+        _send_all(background, mailer, [_email(
+            inbox.get(m), who[m], f"{who[user.user_id]} can't make those times",
+            [f"None of the times you offered for {booking.title} suit {who[user.user_id]}.",
+             "Their free times are on the planner. Offer some different ones."],
+            "Offer other times", booking.id) for m in mentors])
+    return _out(session, booking, user)
 
 
 @router.post("/meetings/{booking_id}/book", response_model=MeetingOut, response_model_by_alias=True)
