@@ -15,7 +15,8 @@ import type { MentorFilters } from "@/lib/domain/types";
 import { mentorRepository } from "@/lib/repositories";
 import { useRepositoryQuery } from "@/lib/repositories/use-repository-query";
 
-const grid = "mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-3";
+// Phones: a tight list of folded cards, four on the first screen.
+const grid = "mt-3 grid gap-2.5 sm:mt-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3";
 
 export function MentorDirectory({
   initialFilters = {},
@@ -54,17 +55,17 @@ export function MentorDirectory({
 
   return (
     <div className="page">
-      <h1 className="page-title">
-        Find a mentor
-      </h1>
-      <p className="mt-3 max-w-xl text-lg text-pretty text-muted-foreground">
-        Search a selected group of student mentors by name, school,
-        expertise, or subject.
+      <h1 className="page-title">Find a mentor</h1>
+      <p className="mt-2 max-w-xl text-base text-pretty text-muted-foreground sm:mt-3 sm:text-lg">
+        Search a selected group of student mentors by name, school, expertise,
+        or subject.
       </p>
 
-      <div className="mt-8 flex flex-col gap-3">
+      <div className="mt-5 flex flex-col gap-3 sm:mt-8">
         <div className="flex max-w-xl flex-col gap-1.5">
-          <Label htmlFor="mentor-search">Search</Label>
+          <Label htmlFor="mentor-search" className="max-sm:sr-only">
+            Search
+          </Label>
           <div className="relative">
             <Search
               aria-hidden="true"
@@ -91,7 +92,7 @@ export function MentorDirectory({
         />
       </div>
 
-      <section aria-label="Mentor results" className="mt-10">
+      <section aria-label="Mentor results" className="mt-6 sm:mt-10">
         <p aria-live="polite" className="text-sm text-subtle tabular-nums">
           {ready && mentors
             ? `${mentors.length} mentor${mentors.length === 1 ? "" : "s"} found`
