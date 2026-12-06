@@ -404,6 +404,8 @@ class PersonOut(_Camel):
     role: str
     filled_in: bool = False
     calendar_connected: bool
+    me: bool = False
+    timezone: str | None = None  # where they marked their times from, once they have
 
 
 class MeetingOut(_Camel):
@@ -468,7 +470,8 @@ def _out(session: Session, booking: Booking, user: Principal) -> MeetingOut:
         requested_by=booking.requested_by, my_role=mine.role if mine else None,
         my_filled_in=(mine.slots is not None) if mine else None,
         people=[PersonOut(id=p.user_id, name=who.get(p.user_id, "Someone"), role=p.role,
-                          filled_in=p.slots is not None, calendar_connected=p.user_id in linked) for p in people],
+                          filled_in=p.slots is not None, calendar_connected=p.user_id in linked,
+                          me=p.user_id == user.user_id, timezone=p.timezone) for p in people],
     )
 
 

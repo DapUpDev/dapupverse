@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ArrowRight, Check, CircleCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -16,33 +17,97 @@ import { ApiError, apiFetch } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 
 /**
- * when2meet-style: mark the 15-minute cells you're free (left), see how
- * many people are free in each (right: red = nobody, lighter green = some,
- * green = everyone, with "2/3" counts so it doesn't rely on colour alone).
- * Any mentor in the meeting books a run of all-green cells as long as the
- * meeting. Days run 7 am to 10 pm in the viewer's own time zone.
+ * The planner: one page for finding a time. White paper is when the
+ * others who have answered are free; grey is when they are not (darker the
+ * more of them are busy); the highlighter is you; an ink outline with a
+ * tick is a time that works for everyone. Times filled in from Google
+ * Calendar are dashed ("pencilled in") until saved. Any mentor in the
+ * meeting books a time from the list beside it.
+ *
+ * Wide screens get the week as a grid of 15-minute cells (one click marks
+ * a whole meeting, drag for more). Narrow screens get one day at a time as
+ * a list of rows to tap. Days run 7 am to 10 pm in the viewer's time zone.
  */
 
 const CELL = 15 * 60 * 1000;
 const FIRST_HOUR = 7;
-const ROWS = (22 - FIRST_HOUR) * 4;
-const GREEN = "#2f9e5b";
-const RED = "#f4d5d3";
-/** Already booked in DapUp: striped, never selectable. */
-const BOOKED =
-  "repeating-linear-gradient(135deg, transparent 0 3px, rgb(0 0 0 / 0.12) 3px 4px)";
+const LAST_HOUR = 22;
+const ROWS = (LAST_HOUR - FIRST_HOUR) * 4;
+const ROW_PX = 9;
+/** Already booked in DapUp: hatched, never selectable. */
+const HATCH =
+  "repeating-linear-gradient(135deg, rgb(22 24 29 / 0.16) 0 1px, transparent 1px 5px)";
+/** A rule on every hour and a fainter one on the half hour. */
+const RULES = `linear-gradient(var(--border), var(--border)) 0 0 / 100% 1px no-repeat, repeating-linear-gradient(to bottom, var(--border) 0 1px, transparent 1px ${ROW_PX * 2}px, rgb(22 24 29 / 0.05) ${ROW_PX * 2}px ${ROW_PX * 2 + 1}px, transparent ${ROW_PX * 2 + 1}px ${ROW_PX * 4}px)`;
+const LENGTHS = [15, 30, 45, 60];
+const WIDE = "(min-width: 64rem)";
 
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-const LENGTHS = [15, 30, 45, 60];
-// Stacked on narrow screens; side by side, each column is a subgrid of the
-// same four rows.
-const column = "flex flex-col gap-2 lg:row-span-4 lg:grid lg:grid-rows-subgrid";
-
-/** e.g. "New Zealand Daylight Time", for the note above the grids. */
+/** e.g. "New Zealand Daylight Time", for the note above the planner. */
 const zoneName = () =>
   new Intl.DateTimeFormat(undefined, { timeZoneName: "long" })
     .formatToParts(new Date())
     .find((part) => part.type === "timeZoneName")?.value ?? zone();
+
+const watchWide = (changed: () => void) => {
+  const media = window.matchMedia(WIDE);
+  media.addEventListener("change", changed);
+  return () => media.removeEventListener("change", changed);
+};
+
+/** Grey for a time some of the others can't do; darker the more of them. */
+const wash = (missing: number) =>
+  `rgb(22 24 29 / ${Math.min(0.07 + 0.09 * (missing - 1), 0.3)})`;
+
+/** [from, to) index pairs of consecutive rows where `on` holds. */
+function runs(count: number, on: (index: number) => boolean) {
+  const out: [number, number][] = [];
+  let from: number | null = null;
+  for (let i = 0; i <= count; i++) {
+    const yes = i < count && on(i);
+    if (yes && from === null) from = i;
+    if (!yes && from !== null) {
+      out.push([from, i]);
+      from = null;
+    }
+  }
+  return out;
+}
+
+const clock = (t: number) => formatTime(new Date(t)).replace(":00", "");
+/** "3 – 5 PM", "11 AM – 1 PM". */
+function range(from: number, to: number) {
+  const [a, b] = [clock(from), clock(to)];
+  const half = /\s?[AP]M$/;
+  return half.test(a) && a.slice(-2) === b.slice(-2)
+    ? `${a.replace(half, "")} – ${b}`
+    : `${a} – ${b}`;
+}
+
+/** What a moment is for someone in `timeZone`, and whether it's unkind. */
+function there(t: number, timeZone: string) {
+  try {
+    const date = new Date(t);
+    const hour = Number(
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone,
+        hour: "2-digit",
+        hourCycle: "h23",
+      }).format(date),
+    );
+    return {
+      text: new Intl.DateTimeFormat(undefined, {
+        timeZone,
+        weekday: "short",
+        hour: "numeric",
+        minute: "2-digit",
+      }).format(date),
+      odd: hour < 8 ? "Early" : hour >= 21 ? "Late" : null,
+    };
+  } catch {
+    return null; // not a zone this browser knows
+  }
+}
 
 /** Local calendar days the window touches, and each cell's start (ms). */
 function layout(windowStart: string, windowEnd: string) {
@@ -78,12 +143,19 @@ export function AvailabilityGrid({
 }) {
   const [tz] = useState(zone);
   const [tzName] = useState(zoneName);
-  // The length is in the path so a mentor changing it refetches the green
-  // runs (the API ignores the parameter).
+  const wide = useSyncExternalStore(
+    watchWide,
+    () => window.matchMedia(WIDE).matches,
+    () => false,
+  );
+  // The length is in the path so a mentor changing it refetches the times
+  // that work (the API ignores the parameter).
   const path = `/meetings/${encodeURIComponent(meeting.id)}/availability?timezone=${encodeURIComponent(tz)}&minutes=${meeting.minutes}`;
   const [loaded, setAvailability] = useApiGet<Availability>(path);
   const [edited, setEdited] = useState<Set<number> | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  const [dayIndex, setDayIndex] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const drag = useRef<"add" | "remove" | null>(null);
   const lastPointer = useRef<string>("mouse");
@@ -111,28 +183,47 @@ export function AvailabilityGrid({
   );
   const saved = new Set(availability.mine.map((iso) => Date.parse(iso)));
   const mine = edited ?? saved;
+  const pencilled = availability.suggested && edited === null;
   const dirty = edited !== null || availability.suggested;
-  const total = meeting.people.length;
-  const who = new Map(meeting.people.map((p) => [p.id, p.name]));
   const free = new Map(
     availability.cells.map((c) => [Date.parse(c.start), c.free]),
   );
-  const bookable = new Set(availability.bookable.map((iso) => Date.parse(iso)));
   const booked = new Set(availability.blocked.map((iso) => Date.parse(iso)));
   const runCells = (meeting.minutes ?? 15) / 15;
   const isMentor = meeting.myRole === "mentor";
   const waitingFor = meeting.people.filter((p) => !p.filledIn);
+  const others = meeting.people.filter((p) => !p.me);
+  // Only people who have answered can make a time grey.
+  const answered = others.filter((p) => p.filledIn);
 
   const markable = (t: number) => {
     const hour = new Date(t).getHours();
-    return inWindow(t) && !booked.has(t) && hour >= FIRST_HOUR && hour < 22;
+    return (
+      inWindow(t) && !booked.has(t) && hour >= FIRST_HOUR && hour < LAST_HOUR
+    );
   };
-  /** One click marks (or clears) a whole meeting-length block from t,
-   * stopping early at the end of the day or an already-booked time. */
-  const apply = (t: number, mode: "add" | "remove") =>
+  const freeThen = (t: number) =>
+    answered.filter((p) => free.get(t)?.includes(p.id));
+  const missing = (t: number) => answered.length - freeThen(t).length;
+  const works = (t: number) =>
+    mine.has(t) && answered.length > 0 && missing(t) === 0 && markable(t);
+  const whoText = (t: number) =>
+    answered.length === 0
+      ? "Nobody else has answered yet"
+      : missing(t) === 0
+        ? "Others all free"
+        : freeThen(t).length
+          ? `${freeThen(t)
+              .map((p) => p.name.split(" ")[0])
+              .join(", ")} free`
+          : "Nobody else free";
+
+  /** Mark or clear `count` cells from t, stopping at the end of the day
+   * or an already-booked time. */
+  const apply = (t: number, mode: "add" | "remove", count = runCells) =>
     setEdited((prev) => {
       const next = new Set(prev ?? saved);
-      for (let i = 0; i < runCells && markable(t + i * CELL); i++) {
+      for (let i = 0; i < count && markable(t + i * CELL); i++) {
         if (mode === "add") next.add(t + i * CELL);
         else next.delete(t + i * CELL);
       }
@@ -207,328 +298,520 @@ export function AvailabilityGrid({
     }
   };
 
-  const groupColour = (count: number) =>
-    count === 0
-      ? RED
-      : count >= total
-        ? GREEN
-        : `color-mix(in oklab, ${GREEN} ${25 + Math.round((45 * count) / total)}%, white)`;
+  const overlay = "pointer-events-none absolute";
+  const place = ([from, to]: [number, number]) => ({
+    top: from * ROW_PX,
+    height: (to - from) * ROW_PX,
+  });
 
-  const header = (
-    <>
+  /** The week as a grid: wide screens. */
+  const week = (
+    <div
+      role="group"
+      aria-label="Your free times"
+      className="grid select-none"
+      style={{
+        gridTemplateColumns: `2.75rem repeat(${days.length}, minmax(0, 1fr))`,
+      }}
+      onPointerLeave={() => setHover(null)}
+    >
       <div />
       {days.map((day) => (
         <div
           key={day.getTime()}
-          className="pb-1 text-center text-[0.6875rem] leading-tight text-muted-foreground"
+          className="flex flex-col items-center gap-0.5 pb-2.5"
         >
-          {formatShortDay(day)}
+          <span className="label-caps text-subtle">
+            {day.toLocaleDateString(undefined, { weekday: "short" })}
+          </span>
+          <span className="font-display text-xl leading-none tabular-nums">
+            {day.getDate()}
+          </span>
         </div>
       ))}
-    </>
-  );
-  const columns = {
-    gridTemplateColumns: `2.75rem repeat(${days.length}, minmax(0, 1fr))`,
-  };
-  const label = (row: number) =>
-    row % 4 === 0 ? (
-      <div className="-mt-1.5 pr-1.5 text-right text-[0.625rem] leading-none text-subtle">
-        {formatTime(new Date(2026, 0, 1, FIRST_HOUR + row / 4)).replace(
-          ":00",
-          "",
-        )}
-      </div>
-    ) : (
-      <div />
-    );
-
-  return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          Times are shown in your time zone ({tzName}).
-        </p>
-        {isMentor ? (
-          <div
-            role="radiogroup"
-            aria-label="Meeting length"
-            className="flex items-center gap-1.5"
+      <div className="relative" aria-hidden="true">
+        {Array.from({ length: LAST_HOUR - FIRST_HOUR }, (_, i) => (
+          <span
+            key={i}
+            className="absolute right-2 -translate-y-1/2 text-[0.6875rem] whitespace-nowrap text-subtle tabular-nums"
+            style={{ top: i * 4 * ROW_PX }}
           >
-            <span className="mr-1 text-sm text-muted-foreground">Length</span>
-            {LENGTHS.map((length) => (
-              <button
-                key={length}
-                type="button"
-                role="radio"
-                aria-checked={meeting.minutes === length}
-                disabled={busy}
-                onClick={() => changeLength(length)}
+            {clock(new Date(2026, 0, 1, FIRST_HOUR + i).getTime())}
+          </span>
+        ))}
+      </div>
+      {days.map((day, d) => {
+        const at = (row: number) => cell(day, row);
+        const hoverRow =
+          hover !== null && hover >= at(0) && hover <= at(ROWS - 1)
+            ? Math.round((hover - at(0)) / CELL)
+            : null;
+        return (
+          <div
+            key={day.getTime()}
+            className="relative border-l border-foreground/[0.07]"
+            style={{ height: ROWS * ROW_PX, background: RULES }}
+          >
+            {answered.map((_, i) =>
+              runs(
+                ROWS,
+                (row) => markable(at(row)) && missing(at(row)) === i + 1,
+              ).map((run) => (
+                <div
+                  key={`${i}-${run[0]}`}
+                  aria-hidden="true"
+                  className={cn(overlay, "inset-x-0")}
+                  style={{ ...place(run), background: wash(i + 1) }}
+                />
+              )),
+            )}
+            {runs(ROWS, (row) => mine.has(at(row)) && markable(at(row))).map(
+              (run) => (
+                <div
+                  key={`me-${run[0]}`}
+                  aria-hidden="true"
+                  className={cn(
+                    overlay,
+                    "inset-x-[3px] overflow-hidden rounded-[3px] px-1.5 pt-1 text-[0.6875rem] leading-none font-medium whitespace-nowrap tabular-nums mix-blend-multiply",
+                    pencilled
+                      ? "bg-mark/50 outline-1 -outline-offset-1 outline-foreground/40 outline-dashed"
+                      : "bg-mark",
+                  )}
+                  style={place(run)}
+                >
+                  {(run[1] - run[0]) * ROW_PX >= 22
+                    ? range(at(run[0]), at(run[1] - 1) + CELL)
+                    : null}
+                </div>
+              ),
+            )}
+            {runs(ROWS, (row) => works(at(row)))
+              .filter(([from, to]) => to - from >= runCells)
+              .map((run) => (
+                <div
+                  key={`all-${run[0]}`}
+                  aria-hidden="true"
+                  className={cn(
+                    overlay,
+                    "inset-x-px rounded-[4px] border-[1.5px] border-foreground",
+                  )}
+                  style={place(run)}
+                >
+                  <CircleCheck
+                    strokeWidth={2}
+                    className="absolute top-[3px] right-[3px] size-3"
+                  />
+                </div>
+              ))}
+            {picked !== null && picked >= at(0) && picked <= at(ROWS - 1) ? (
+              <div
+                aria-hidden="true"
                 className={cn(
-                  "rounded-full border px-3 py-1 text-sm whitespace-nowrap transition-[background-color,border-color] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                  meeting.minutes === length
-                    ? "border-transparent bg-mark"
-                    : "border-foreground/15 hover:border-foreground/40",
+                  overlay,
+                  "inset-x-px rounded-[4px] ring-[3px] ring-foreground",
                 )}
+                style={place([
+                  Math.round((picked - at(0)) / CELL),
+                  Math.round((picked - at(0)) / CELL) + runCells,
+                ])}
+              />
+            ) : null}
+            {Array.from({ length: ROWS }, (_, row) => {
+              const t = at(row);
+              const open = markable(t);
+              const on = mine.has(t) && open;
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  disabled={!open}
+                  aria-pressed={on}
+                  aria-label={`${formatWhen(new Date(t).toISOString())}${on ? ", free" : ""}${booked.has(t) ? ", already booked in DapUp" : `. ${whoText(t)}`}`}
+                  style={{
+                    height: ROW_PX,
+                    background:
+                      booked.has(t) && inWindow(t) ? HATCH : undefined,
+                  }}
+                  onPointerDown={(e) => {
+                    lastPointer.current = e.pointerType;
+                    if (e.pointerType !== "mouse" || !open) return;
+                    e.preventDefault();
+                    drag.current = on ? "remove" : "add";
+                    apply(t, drag.current);
+                  }}
+                  onPointerEnter={() => {
+                    if (drag.current && open) apply(t, drag.current, 1);
+                    setHover(open ? t : null);
+                  }}
+                  onFocus={() => setHover(open ? t : null)}
+                  onClick={(e) => {
+                    // Mouse is handled on pointer-down (drag); touch and
+                    // keyboard toggle one block.
+                    if (e.detail > 0 && lastPointer.current === "mouse") return;
+                    apply(t, on ? "remove" : "add");
+                  }}
+                  className={cn(
+                    "relative z-10 block w-full outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    open
+                      ? "hover:bg-foreground/[0.06]"
+                      : !booked.has(t) && "cursor-default bg-background",
+                  )}
+                />
+              );
+            })}
+            {hoverRow !== null && hover !== null ? (
+              <div
+                role="status"
+                className={cn(
+                  overlay,
+                  "z-20 w-52 rounded-[10px] bg-popover p-3 text-xs shadow-pop ring-1 ring-foreground/10",
+                  d > days.length - 3 ? "right-full mr-2" : "left-full ml-2",
+                )}
+                style={{
+                  top: Math.min(hoverRow * ROW_PX, (ROWS - 12) * ROW_PX),
+                }}
               >
-                {length} min
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </div>
-      {/* Side by side, the two columns share four rows (label, hint, grid,
-          footer), so a longer hint on one side can't push its grid out of
-          line with the other. */}
-      <div className="grid gap-8 lg:grid-cols-2 lg:gap-y-2">
-        <section className={column}>
-          <h2 className="label-caps text-subtle">Your times</h2>
-          <p className="text-sm text-muted-foreground">
-            {availability.suggested
-              ? `Pre-filled from your Google Calendar. Click a start time to add or remove ${meeting.minutes} minutes, then save.`
-              : `Click a start time to mark ${meeting.minutes} minutes you're free. Drag to mark more.`}
-          </p>
-          <div
-            className="grid select-none"
-            style={columns}
-            role="group"
-            aria-label="Your free times"
-          >
-            {header}
-            {Array.from({ length: ROWS }, (_, row) => (
-              <Row key={row}>
-                {label(row)}
-                {days.map((day) => {
-                  const t = cell(day, row);
-                  const open = inWindow(t) && !booked.has(t);
-                  const on = mine.has(t) && open;
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      disabled={!open}
-                      aria-pressed={on}
-                      aria-label={`${formatWhen(new Date(t).toISOString())}${on ? ", free" : ""}${booked.has(t) ? ", already booked in DapUp" : ""}`}
-                      title={
-                        booked.has(t)
-                          ? "Someone here already has a DapUp meeting then"
-                          : undefined
-                      }
-                      style={booked.has(t) ? { background: BOOKED } : undefined}
-                      onPointerDown={(e) => {
-                        lastPointer.current = e.pointerType;
-                        if (e.pointerType !== "mouse" || !open) return;
-                        e.preventDefault();
-                        drag.current = on ? "remove" : "add";
-                        apply(t, drag.current);
-                      }}
-                      onPointerEnter={() => {
-                        if (drag.current && open) apply(t, drag.current);
-                      }}
-                      onClick={(e) => {
-                        // Mouse is handled on pointer-down (drag); touch and
-                        // keyboard toggle one cell.
-                        if (e.detail > 0 && lastPointer.current === "mouse")
-                          return;
-                        apply(t, on ? "remove" : "add");
-                      }}
-                      className={cn(
-                        "h-3.5 border-t border-l border-foreground/[0.07] outline-none focus-visible:relative focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
-                        row % 4 === 0 && "border-t-foreground/20",
-                        !open && "cursor-default bg-foreground/[0.04]",
-                        open && (on ? "bg-mark" : "bg-card hover:bg-mark/40"),
-                      )}
-                    />
-                  );
-                })}
-              </Row>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2 pt-2">
-            <Button onClick={save} disabled={!dirty || busy}>
-              {busy ? "Saving…" : "Save my times"}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => setEdited(new Set())}
-              disabled={mine.size === 0 || busy}
-            >
-              Clear all
-            </Button>
-            {meeting.myFilledIn && edited === null ? (
-              <span className="text-sm text-subtle">Saved</span>
+                <p className="font-medium tabular-nums">
+                  {formatShortDay(day)} · {formatTime(new Date(hover))}
+                </p>
+                <ul className="mt-1.5 flex flex-col gap-1">
+                  <li className="flex justify-between gap-2">
+                    <span>You</span>
+                    <span className={cn(!mine.has(hover) && "text-subtle")}>
+                      {mine.has(hover) ? "free" : "not marked"}
+                    </span>
+                  </li>
+                  {others.map((p) => {
+                    const local = p.timezone ? there(hover, p.timezone) : null;
+                    const isFree = free.get(hover)?.includes(p.id);
+                    return (
+                      <li key={p.id} className="flex justify-between gap-2">
+                        <span>{p.name}</span>
+                        <span
+                          className={cn(
+                            "text-right tabular-nums",
+                            !isFree && "text-subtle",
+                          )}
+                        >
+                          {!p.filledIn
+                            ? "not answered"
+                            : isFree
+                              ? "free"
+                              : "not free"}
+                          {local ? ` · ${local.text}` : ""}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             ) : null}
           </div>
-        </section>
+        );
+      })}
+    </div>
+  );
 
-        <section className={column}>
-          <h2 className="label-caps text-subtle">Everyone</h2>
-          <p className="text-sm text-muted-foreground">
-            {waitingFor.length > 0
-              ? `Waiting for ${waitingFor.map((p) => p.name).join(", ")}.`
-              : isMentor
-                ? `Pick a green time with ${meeting.minutes} minutes free to book it.`
-                : "A mentor will book a green time."}
-          </p>
-          <div
-            className="grid"
-            style={columns}
-            role="group"
-            aria-label="Who is free when"
+  /** One day as rows to tap: narrow screens. */
+  const step = meeting.minutes === 15 ? 1 : 2;
+  const dayWorks = (d: Date) =>
+    runs(ROWS, (row) => works(cell(d, row))).some(
+      ([from, to]) => to - from >= runCells,
+    );
+  // Until a day is chosen: the first with a time for everyone, else the first.
+  const day =
+    days[dayIndex ?? Math.max(days.findIndex(dayWorks), 0)] ?? days[0];
+  const list = (
+    <div
+      role="group"
+      aria-label="Your free times"
+      className="flex flex-col gap-2"
+    >
+      <div
+        role="group"
+        aria-label="Day"
+        className="grid gap-0.5"
+        style={{
+          gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
+        }}
+      >
+        {days.map((d, i) => (
+          <button
+            key={d.getTime()}
+            type="button"
+            aria-pressed={d === day}
+            aria-label={`${d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}${dayWorks(d) ? ", has a time for everyone" : ""}`}
+            onClick={() => setDayIndex(i)}
+            className="flex flex-col items-center gap-1 rounded-md py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {header}
-            {Array.from({ length: ROWS }, (_, row) => (
-              <Row key={row}>
-                {label(row)}
-                {days.map((day) => {
-                  const t = cell(day, row);
-                  if (!inWindow(t)) {
-                    return (
-                      <div
-                        key={t}
-                        className="h-3.5 border-t border-l border-foreground/[0.07] bg-foreground/[0.04]"
-                      />
-                    );
-                  }
-                  if (booked.has(t)) {
-                    return (
-                      <div
-                        key={t}
-                        title="Already booked in DapUp"
-                        className="h-3.5 border-t border-l border-foreground/[0.07]"
-                        style={{ background: BOOKED }}
-                      />
-                    );
-                  }
-                  const names = (free.get(t) ?? []).map(
-                    (id) => who.get(id) ?? "Someone",
-                  );
-                  const all = names.length >= total;
-                  const chosen =
-                    picked !== null &&
-                    t >= picked &&
-                    t < picked + runCells * CELL;
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      title={
-                        names.length
-                          ? `Free: ${names.join(", ")}`
-                          : "Nobody is free"
-                      }
-                      aria-label={`${formatWhen(new Date(t).toISOString())}: ${names.length} of ${total} free`}
-                      onClick={() => {
-                        if (!isMentor) return;
-                        if (bookable.has(t)) setPicked(t);
-                        else if (all)
-                          toast.message(
-                            `Not everyone is free for ${meeting.minutes} minutes from here.`,
-                          );
-                      }}
-                      style={{ backgroundColor: groupColour(names.length) }}
-                      className={cn(
-                        "h-3.5 border-t border-l border-foreground/[0.07] outline-none focus-visible:relative focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring",
-                        row % 4 === 0 && "border-t-foreground/20",
-                        isMentor && bookable.has(t) && "cursor-pointer",
-                        !isMentor && "cursor-default",
-                        chosen &&
-                          "relative z-10 ring-2 ring-foreground ring-inset",
-                      )}
-                    />
-                  );
-                })}
-              </Row>
-            ))}
-          </div>
-          <Legend />
-        </section>
+            <span className="label-caps text-subtle">
+              {d.toLocaleDateString(undefined, { weekday: "short" })}
+            </span>
+            <span
+              className={cn(
+                "rounded-[3px] px-1 font-display text-xl leading-tight tabular-nums",
+                d === day && "bg-mark",
+              )}
+            >
+              {d.getDate()}
+            </span>
+            <Check
+              aria-hidden="true"
+              strokeWidth={2.4}
+              className={cn("size-2.5", !dayWorks(d) && "invisible")}
+            />
+          </button>
+        ))}
       </div>
+      <div className="overflow-hidden rounded-[6px] border border-border">
+        {Array.from({ length: ROWS / step }, (_, i) => {
+          const t = cell(day, i * step);
+          const cells = Array.from({ length: step }, (_, n) => t + n * CELL);
+          if (!cells.every(inWindow)) return null;
+          const open = cells.every(markable);
+          const on = open && cells.every((c) => mine.has(c));
+          // The row is as good as its worst quarter hour.
+          const worst = cells.reduce((x, c) =>
+            missing(c) > missing(x) ? c : x,
+          );
+          const short = missing(worst);
+          return (
+            <button
+              key={t}
+              type="button"
+              disabled={!open}
+              aria-pressed={on}
+              onClick={() => apply(t, on ? "remove" : "add", step)}
+              style={{
+                background: !open ? HATCH : short ? wash(short) : undefined,
+              }}
+              className="flex min-h-11 w-full items-center justify-between gap-3 border-t border-border bg-card px-4 text-left tabular-nums outline-none first:border-t-0 focus-visible:relative focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            >
+              <span
+                className={cn(
+                  on && "-mx-1 rounded-[3px] bg-mark px-1",
+                  on &&
+                    pencilled &&
+                    "outline-1 outline-foreground/40 outline-dashed",
+                )}
+              >
+                {formatTime(new Date(t))}
+              </span>
+              <span className="text-sm text-muted-foreground">
+                {open ? whoText(worst) : "Already booked"}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 
-      {availability.bookable.length > 0 ? (
-        <section className="sheet flex flex-col gap-3 p-5 shadow-sheet">
-          <h2 className="font-medium">
-            Times that work for everyone{" "}
-            <span className="text-sm font-normal text-subtle">best first</span>
-          </h2>
-          <div className="flex flex-wrap gap-2">
-            {availability.bookable.slice(0, 8).map((iso, index) => {
+  // Best first, skipping starts that overlap one already listed, so the
+  // list offers different times and not the same hour four ways.
+  const candidates = availability.bookable
+    .reduce<string[]>(
+      (kept, iso) =>
+        kept.some(
+          (k) => Math.abs(Date.parse(k) - Date.parse(iso)) < runCells * CELL,
+        )
+          ? kept
+          : [...kept, iso],
+      [],
+    )
+    .slice(0, 5);
+  const side = (
+    <section className="flex flex-col gap-3">
+      <h2 className="font-display text-2xl leading-tight tracking-[-0.01em]">
+        Works for everyone
+      </h2>
+      {candidates.length === 0 ? (
+        <p className="rounded-[6px] border border-dashed border-foreground/25 p-4 text-sm text-muted-foreground">
+          {waitingFor.length > 0
+            ? `Waiting for ${waitingFor.map((p) => p.name).join(", ")}.`
+            : `No ${meeting.minutes} minutes work for everyone yet. Mark more times, or try a shorter meeting.`}
+        </p>
+      ) : (
+        <>
+          {waitingFor.length > 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Waiting for {waitingFor.map((p) => p.name).join(", ")}.
+            </p>
+          ) : null}
+          <ul className="flex flex-col">
+            {candidates.map((iso, index) => {
               const t = Date.parse(iso);
-              const text = (
+              const locals = others.flatMap((p) => {
+                const local = p.timezone ? there(t, p.timezone) : null;
+                return local ? [{ name: p.name.split(" ")[0], ...local }] : [];
+              });
+              const odd = locals.find((l) => l.odd);
+              const body = (
                 <>
-                  {formatWhen(iso)}
-                  {index === 0 ? (
-                    <span className="ml-2 label-caps text-subtle">
-                      Recommended
+                  <span className="flex flex-wrap items-baseline justify-between gap-x-2">
+                    <span
+                      className={cn(
+                        "font-medium whitespace-nowrap tabular-nums",
+                        picked === t && "-mx-1 rounded-[3px] bg-mark px-1",
+                      )}
+                    >
+                      {formatShortDay(new Date(t))} ·{" "}
+                      {range(t, t + runCells * CELL)}
+                    </span>
+                    {index === 0 ? (
+                      <span className="label-caps text-subtle">
+                        Recommended
+                      </span>
+                    ) : null}
+                  </span>
+                  {locals.length ? (
+                    <span className="mt-0.5 block text-sm text-subtle tabular-nums">
+                      {locals.map((l) => `${l.text} for ${l.name}`).join(" · ")}
+                    </span>
+                  ) : null}
+                  {odd ? (
+                    <span className="block text-sm">
+                      {odd.odd} for {odd.name}
                     </span>
                   ) : null}
                 </>
               );
-              return isMentor ? (
-                <button
-                  key={iso}
-                  type="button"
-                  aria-pressed={picked === t}
-                  onClick={() => setPicked(t)}
-                  className={cn(
-                    "rounded-full border border-foreground/15 px-3.5 py-1.5 text-sm transition-[background-color,border-color] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                    picked === t
-                      ? "border-transparent bg-mark"
-                      : "hover:border-foreground/40",
+              return (
+                <li key={iso} className="border-t border-border">
+                  {isMentor ? (
+                    <button
+                      type="button"
+                      aria-pressed={picked === t}
+                      onClick={() => setPicked(t)}
+                      className="block w-full py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {body}
+                    </button>
+                  ) : (
+                    <div className="py-2.5">{body}</div>
                   )}
-                >
-                  {text}
-                </button>
-              ) : (
-                <span
-                  key={iso}
-                  className="rounded-full border border-foreground/15 px-3.5 py-1.5 text-sm"
-                >
-                  {text}
-                </span>
+                </li>
               );
             })}
-          </div>
+          </ul>
           {isMentor ? (
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Button onClick={book} disabled={picked === null || busy}>
-                {picked === null
-                  ? "Pick a time to book"
-                  : busy
-                    ? "Booking…"
-                    : `Book ${formatShortDay(new Date(picked))}, ${formatTime(new Date(picked))}`}
+            <>
+              <Button
+                size="lg"
+                onClick={book}
+                disabled={picked === null || busy}
+              >
+                {picked === null ? (
+                  "Pick a time to book"
+                ) : busy ? (
+                  "Booking…"
+                ) : (
+                  <>
+                    Book {formatShortDay(new Date(picked))},{" "}
+                    {formatTime(new Date(picked))}
+                    <ArrowRight />
+                  </>
+                )}
               </Button>
-              <span className="text-sm text-subtle">
+              <p className="text-sm text-subtle">
                 It goes on everyone&rsquo;s Google Calendar.
-              </span>
+              </p>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              A mentor will book one of these.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+
+  return (
+    <div className="sheet grid shadow-sheet lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="flex min-w-0 flex-col gap-5 p-5 max-lg:order-2 sm:p-7">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted-foreground">
+            Times are shown in your time zone ({tzName}).
+          </p>
+          {isMentor ? (
+            <div
+              role="radiogroup"
+              aria-label="Meeting length"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <span className="mr-1 text-sm text-muted-foreground">Length</span>
+              {LENGTHS.map((length) => (
+                <button
+                  key={length}
+                  type="button"
+                  role="radio"
+                  aria-checked={meeting.minutes === length}
+                  disabled={busy}
+                  onClick={() => changeLength(length)}
+                  className={cn(
+                    "rounded-full border px-3 py-1 text-sm whitespace-nowrap transition-[background-color,border-color] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                    meeting.minutes === length
+                      ? "border-transparent bg-mark"
+                      : "border-foreground/15 hover:border-foreground/40",
+                  )}
+                >
+                  {length} min
+                </button>
+              ))}
             </div>
           ) : null}
-        </section>
-      ) : null}
+        </div>
+        <p className="text-sm text-muted-foreground">
+          {pencilled
+            ? "Pencilled in from your Google Calendar. Adjust it, then save."
+            : wide
+              ? `Click a start time to mark ${meeting.minutes} minutes you're free. Drag to mark more.`
+              : "Tap the times you're free."}
+        </p>
+        {wide ? week : list}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <Button onClick={save} disabled={!dirty || busy}>
+            {busy ? "Saving…" : "Save my times"}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setEdited(new Set())}
+            disabled={mine.size === 0 || busy}
+          >
+            Clear all
+          </Button>
+          {meeting.myFilledIn && edited === null ? (
+            <span className="text-sm text-subtle">Saved</span>
+          ) : null}
+          <Legend />
+        </div>
+      </div>
+      <div className="min-w-0 border-dashed border-foreground/25 p-5 max-lg:order-1 max-lg:border-b sm:p-7 lg:border-l">
+        {side}
+      </div>
     </div>
   );
 }
 
-function Row({ children }: { children: React.ReactNode }) {
-  return <div className="contents">{children}</div>;
-}
-
 function Legend() {
-  const swatch = (colour: string, text: string) => (
+  const swatch = (text: string, className: string, background?: string) => (
     <span className="inline-flex items-center gap-1.5">
       <span
-        aria-hidden
-        className="size-3 rounded-[2px] border border-foreground/10"
-        style={{ background: colour }}
+        aria-hidden="true"
+        className={cn("h-3 w-5 rounded-[3px]", className)}
+        style={{ background }}
       />
       {text}
     </span>
   );
   return (
-    <div className="flex flex-wrap gap-x-4 gap-y-1 pt-2 text-xs text-muted-foreground">
-      {swatch(RED, "Nobody free")}
-      {swatch(`color-mix(in oklab, ${GREEN} 45%, white)`, "Some free")}
-      {swatch(GREEN, "Everyone free")}
-      {swatch(BOOKED, "Already booked")}
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground lg:ml-auto">
+      {swatch("Others not free", "", wash(2))}
+      {swatch("Others free", "bg-card ring-1 ring-border")}
+      {swatch("You", "bg-mark")}
+      {swatch("Everyone", "border-[1.5px] border-foreground")}
+      {swatch("Booked", "ring-1 ring-border", HATCH)}
     </div>
   );
 }
